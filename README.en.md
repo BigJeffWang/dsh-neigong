@@ -177,6 +177,29 @@ One pluggable foundation adapts to each company's toughest **5-minute real-world
 
 ---
 
+## Official Open-Source Industry & Domain Ecosystem (Standalone Repos · Pure MCP Native Apps)
+
+Following our **"Standalone Governance Backend + Zero-Iframe, Zero-Secret Pure MCP Native Plugin"** architecture, the [`neigong-ai`](https://github.com/neigong-ai) organization publishes production-ready vertical systems that run standalone or plug seamlessly into DSH Neigong:
+
+| Domain | Standalone Repo (Apache-2.0) | Native NeiGong Plugin | Key Capabilities & Security Boundaries |
+| --- | --- | --- | --- |
+| **Human Resources (HR)** | **[neigong-ai/neigong-hr](https://github.com/neigong-ai/neigong-hr)** | **[`@dsh-neigong/hr-app`](https://github.com/neigong-ai/neigong-hr/tree/main/neigong-app)**<br>*(Single Adaptive Plugin)* | Standalone HR database, 4 topic KBs (`all_employees` vs `hr_only`), PII masking, Human-in-the-Loop approvals & **13-tool Dual-Scope HR MCP**. Automatically renders **New-Hire Onboarding Checklist + Policy Q&A + Self-Service** for employees, and unlocks **Cockpit + Masked Roster + Approval Desk** for HR teams |
+| **Enterprise Data & RAG** | **[neigong-ai/neigong-data](https://github.com/neigong-ai/neigong-data)** | **[`@dsh-neigong/data-app`](platform/extensions/official/data-app/README.md)**<br>*(Data & Policy Studio)* | Read-only MDL/Vanna NL2SQL, 6-rule column masking, multi-format document ingestion (PDF/Office visual pages + tables + 3-signal RRF retrieval) & Streamable HTTP MCP |
+
+### HR Industry Showcase: [`NeiGong-HR`](https://github.com/neigong-ai/neigong-hr) × `@dsh-neigong/hr-app`
+
+| Employee & New-Hire Adaptive View (7 Safe MCP Tools) | HR Admin Adaptive View (All 13 MCP Tools) |
+| :---: | :---: |
+| ![NeiGong HR App - Employee View](docs/assets/solutions/neigong-hr-app-employee.png) | ![NeiGong HR App - HR Admin View](docs/assets/solutions/neigong-hr-app-admin.png) |
+
+### Data & Knowledge Foundation: [`NeiGong-Data`](https://github.com/neigong-ai/neigong-data)
+
+![NeiGong-Data Hybrid Ask & Visual Page Citations](docs/assets/solutions/neigong-data-hybrid.png)
+
+> 👉 See **[neigong-ai/neigong-hr](https://github.com/neigong-ai/neigong-hr)** and **[neigong-ai/neigong-data](https://github.com/neigong-ai/neigong-data)** for one-command Docker deployment, full MCP tool matrices, and NeiGong plugin packaging guides.
+
+---
+
 ## How It Works: 6 Legacy APIs to a Live AI Workbench in 3 Minutes
 
 Take a classic **Legacy ERP Inventory & Procurement module (custom dev quote ¥380k / 3 months)**. DSH Neigong upgrades it in place in 3 steps with zero legacy source edits:

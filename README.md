@@ -101,6 +101,29 @@
   </tr>
 </table>
 
+### 4. 原生对话融合「智能问数台」（独立 `NeiGong-Data` × 标准 MCP 协同）
+
+独立部署的开源智能问数与文档知识库平台 **NeiGong-Data** 通过标准 **Streamable HTTP MCP** 登记为内功台企业连接，配合官方内置应用插件 **`@dsh-neigong/data-app`**，直接融入内功台原生聊天页——不另起割裂窗口，密钥零落地，在对话流内即时呈现交互图表、只读 SQL 核验与制度原件出处，右侧栏同步展开数据地图与制度速查：
+
+<img src="docs/assets/neigong-data-chat-hybrid.png" alt="内功台原生对话融合智能问数台：对话流内直接输出交互式柱状图、明细表导出、SQL 核验与制度引用，右侧栏同步展示数据地图与已核验业务指标" width="100%" />
+
+<sub><b>原生对话 + 交互图表 + 右侧数据地图</b>：底部原生输入框内置 <code>● 智能问数</code> 胶囊，回复流内直接切换柱状/折线/饼图与明细表并导出 CSV，右侧栏展示授权物理表与已核验业务指标，一键发到左侧对话继续追问。</sub>
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <strong>只读 SQL 原地核验 × 制度三路 RRF 溯源</strong><br />
+      <sub>回复内一键展开只读 SQL（支持原地改 SQL 重跑）与制度原文条款；右侧栏「制度速查」实时执行混合检索并展示相关度得分条。</sub><br /><br />
+      <img src="docs/assets/neigong-data-sql-knowledge.png" alt="内功台智能问数台：只读 SQL 原地核验、制度原件条款展开与右侧栏制度混合检索" width="100%" />
+    </td>
+    <td width="50%" valign="top">
+      <strong>月度趋势折线图 × 字段级语义与脱敏地图</strong><br />
+      <sub>对话流内自动识别时间维度渲染平滑折线趋势图；右侧「数据地图」按表展开字段中文释义与脱敏护栏策略，支持一键预览前 20 行。</sub><br /><br />
+      <img src="docs/assets/neigong-data-trend-atlas.png" alt="内功台智能问数台：月度营收趋势折线图与右侧栏销售订单明细表字段语义展示" width="100%" />
+    </td>
+  </tr>
+</table>
+
 **线上体验站内置 6 大可跑通真实样板间：**
 
 | 样板间应用 | 接入系统 | 核心演示能力 |
@@ -174,6 +197,31 @@
 | **视频 / MCN 内容公司** | 热点赶出片只剩 5 分钟，怕侵权图与误点公开发布 | [▶ 黄金档抢发前 5 分钟（19 步制片 + 识图生图 + 发前确认）](website/assets/videos/promo-video-mcn.mp4) |
 | **软件与研发团队** | 封版前 5 分钟急修 P0，代码禁出内网、防 AI 盲改 | [▶ 封版前 5 分钟急修 P0（私网代码 + 逐块 Diff 审查）](website/assets/videos/promo-software.mp4) |
 | **政企 / 金融纯离线集团** | 物理断网 + 2008 老客户端无 API，脱敏填报零泄密 | [▶ 断网老客户端报送（纯离线 `.tar` 摆渡 + 脱敏协同）](website/assets/videos/promo-gov-offline.mp4) |
+
+---
+
+## 官方开源行业与专业应用生态（独立仓库 · 纯标准 MCP 原生融合）
+
+围绕内功台「**底座独立部署 + 纯标准 MCP 驱动原生应用插件（零 iframe、零密钥落地）**」架构，[`neigong-ai`](https://github.com/neigong-ai) 开源组织同步沉淀了可独立运行、亦可一键上架内功台的垂直行业与专业系统：
+
+| 行业 / 专业领域 | 独立开源仓库（Apache-2.0） | 内功台原生应用插件 | 核心能力与安全边界 |
+| --- | --- | --- | --- |
+| **人力资源（HR）** | **[neigong-ai/neigong-hr](https://github.com/neigong-ai/neigong-hr)** | **[`@dsh-neigong/hr-app`](https://github.com/neigong-ai/neigong-hr/tree/main/neigong-app)**<br>（单插件双角色自适应） | 独立人事主库、4 专题多知识库（`全员可见` vs `仅 HR 内部可见`）、PII 脱敏、写前人工审批台与 **13 工具双通道 HR MCP**；全员自动呈现**新人入职通关清单 + 制度问答 + 在线办事**，HR 部门自动解锁**经营驾驶舱 + 脱敏花名册 + 审批台** |
+| **数据与知识库（BI / RAG）** | **[neigong-ai/neigong-data](https://github.com/neigong-ai/neigong-data)** | **[`@dsh-neigong/data-app`](platform/extensions/official/data-app/README.md)**<br>（智能问数台） | MDL/Vanna 只读 NL2SQL、6 级字段脱敏、多格式文档解析（PDF/Office 视觉页图 + 表格保留 + RRF 三路混合检索）与标准 Streamable HTTP MCP 发布 |
+
+### 人力资源行业方案实景：[`NeiGong-HR`](https://github.com/neigong-ai/neigong-hr) × 内功台 `@dsh-neigong/hr-app`
+
+> 同一个原生插件按当前员工在内功台获批的 MCP 令牌自动分身：无需记住外部网址、无需重复登录，支持 `/hr` 斜杠命令与右侧栏「HR 服务台」无缝协同。
+
+| 全员 / 新员工视角（7 个安全 MCP 工具 · 自动隔离 HR 内部库与花名册） | HR 部门专属视角（13 个 MCP 工具 · 自动解锁驾驶舱、花名册与审批台） |
+| :---: | :---: |
+| ![内功台 HR 服务台 - 新人与全员视角](docs/assets/solutions/neigong-hr-app-employee.png) | ![内功台 HR 服务台 - HR 专属视角](docs/assets/solutions/neigong-hr-app-admin.png) |
+
+### 智能问数与知识库底座实景：[`NeiGong-Data`](https://github.com/neigong-ai/neigong-data)
+
+![NeiGong-Data 智能混合问数与文档页码溯源](docs/assets/solutions/neigong-data-hybrid.png)
+
+> 👉 快速接入指南：进入 **[neigong-ai/neigong-hr](https://github.com/neigong-ai/neigong-hr)** 或 **[neigong-ai/neigong-data](https://github.com/neigong-ai/neigong-data)** 查看 Docker 一键部署、MCP 工具矩阵与内功台插件打包上架教程。
 
 ---
 
