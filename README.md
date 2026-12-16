@@ -12,6 +12,7 @@
   <strong>简体中文</strong> ·
   <a href="README.en.md">English</a> ·
   <a href="https://vibeinging.github.io/dsh-neigong/">项目官网</a> ·
+  <a href="https://vibeinging.github.io/dsh-neigong/enterprise/">企业定制</a> ·
   <a href="https://neigong.mediaprogram.cn">在线体验站</a> ·
   <a href="https://market.neigong.mediaprogram.cn">严选市场</a> ·
   <a href="https://github.com/vibeinging/dsh-neigong/releases/latest">桌面端下载 (Mac / Win)</a> ·
@@ -19,7 +20,7 @@
   <a href="#接入原理6-个老接口如何-3-分钟长出-ai-工作台">接入原理</a> ·
   <a href="#安全体系数据出不去流程管得住">安全体系</a> ·
   <a href="#在线体验与三分钟内网部署">三分钟部署</a> ·
-  <a href="#交流群与领体验码">加群领体验码</a>
+  <a href="#微信交流与反馈联系">微信交流</a>
 </p>
 
 <p>
@@ -55,7 +56,7 @@
     <td width="33%" valign="top">
       <strong>💻 桌面端实景体验（6 大工作台）</strong><br /><br />
       1. <a href="#2-下载桌面客户端macos--windows">下载预置体验版客户端</a>（Mac / Win）<br />
-      2. <a href="#交流群与反馈联系">飞书扫码进群</a> 看群公告获取体验口令<br />
+      2. <a href="#微信交流与反馈联系">扫码添加微信</a>（备注 <code>内功台</code>）获取体验口令<br />
       3. <strong>输入口令自动开通独立账号</strong>，解锁 6 大实景工作台与写前人工确认
     </td>
     <td width="33%" valign="top">
@@ -391,7 +392,7 @@ flowchart LR
 ### 0. 先体验公开样板站（无需部署）
 
 - **在线门户与管理后台**：访问 **[https://neigong.mediaprogram.cn](https://neigong.mediaprogram.cn)**，无需注册即可一键进入企业管理后台（含 `⌘J` 管理助手）、真实 **NocoDB 企业业务台**（`/demo-nocodb/`）与 **Gitea 1.22 研发代码库**（`/demo-gitea/xinghe-dev/erp-procurement-service`）。
-- **完整桌面端 AI 实景体验**：下载下方 **「预置体验版」** 桌面客户端，飞书扫码加入开源交流群并在群公告查看体验口令，输入后**自动为当前设备开通独立体验账号**，即刻体验 6 大真实工作台与写前人工确认全流程。
+- **完整桌面端 AI 实景体验**：下载下方 **「预置体验版」** 桌面客户端，扫码添加微信（备注 `内功台`）获取体验口令，输入后**自动为当前设备开通独立体验账号**，即刻体验 6 大真实工作台与写前人工确认全流程。
 
 ### 1. 启动服务端（管理后台与 MCP 网关）
 
@@ -465,6 +466,8 @@ curl -sSL http://<server>/setup.sh | sh
 
 | 目录 / 文档 | 定位 | 技术栈 / 说明 | 许可证 |
 | --- | --- | --- | --- |
+| **[结构化文档总目录（01–10）](docs/README.md)** | 全生态唯一事实源与编号文档导航 | 涵盖产品定位、控制平面、外部系统集成、插件与路线图 | — |
+| **[外部系统统一入口集成范式](docs/05-外部系统统一入口集成范式.md)** | L1 / L2 / L3 外部系统接入内功台标准规范 | 无 Agent 老系统 / 自带模型垂直系统 / 外部 Agent 接入与 `ee_jwt` 保权 | — |
 | [platform/](platform/README.md) | 企业级 AI 控制平面（单二进制 + 内嵌管理台） | Go 1.27、React 19、Tailwind 4、PostgreSQL | [DSH Neigong (Apache-2.0+)](platform/LICENSE) |
 | [agent/](agent/README.zh.md) | 员工端桌面 / Web / CLI Agent（端侧推理执行） | TypeScript、Node ≥ 24.9、Electron、Python SDK | [MIT（上游）](agent/LICENSE) / [DSH Neigong](LICENSE) |
 | [neigong-market/](neigong-market/README.md) | 内功台严选市场（42 严选插件 · 4 行业包 · [在线站点](https://market.neigong.mediaprogram.cn)） | 只读 `/npm/` 协议、Format-1 `index.json`、SHA-256 报告 | [DSH Neigong (Apache-2.0+)](LICENSE) |
@@ -483,21 +486,16 @@ curl -sSL http://<server>/setup.sh | sh
 
 ---
 
-## 交流群与反馈联系
+## 微信交流与反馈联系
 
-桌面端体验口令置顶在 **飞书开源交流群公告** 中，扫码入群即可自助取用、自动开通独立体验账号；产品建议、Bug 反馈、私有化部署与企业 POC 合作欢迎添加作者微信（也可在 [GitHub Discussions](https://github.com/vibeinging/dsh-neigong/discussions) / [Issues](https://github.com/vibeinging/dsh-neigong/issues) 留言）：
+如需获取桌面端体验口令，或沟通产品建议、Bug 反馈、私有化部署与企业 POC 定制交付，欢迎直接添加微信并备注 `内功台`（也可在 [GitHub Discussions](https://github.com/vibeinging/dsh-neigong/discussions) / [Issues](https://github.com/vibeinging/dsh-neigong/issues) 留言，或访问 [企业定制页](https://vibeinging.github.io/dsh-neigong/enterprise/)）：
 
 <table>
   <tr>
     <td align="center" width="320">
-      <img src="docs/assets/feishu-group-qr.png" alt="内功台飞书开源交流群永久二维码（群公告取体验口令）" width="180" /><br />
-      <b>飞书开源交流群（永久有效 · 取体验口令）</b><br />
-      <sub>飞书扫码直接入群，群公告置顶桌面端体验口令，技术问答持续沉淀</sub>
-    </td>
-    <td align="center" width="320">
-      <img src="docs/assets/wechat-contact-qr.png" alt="作者微信二维码（产品反馈与商务合作）" width="180" /><br />
-      <b>作者微信（产品反馈 · 商务与 POC）</b><br />
-      <sub>备注 <code>内功台</code> 反馈使用问题、交流私有部署或对接企业定制交付</sub>
+      <img src="docs/assets/wechat-contact-qr.png" alt="作者微信二维码（体验口令、产品反馈与企业定制）" width="180" /><br />
+      <b>添加微信（体验口令 · 反馈 · 商务与 POC）</b><br />
+      <sub>备注 <code>内功台</code> 领取桌面端体验口令、反馈问题或对接企业私有化交付</sub>
     </td>
   </tr>
 </table>
