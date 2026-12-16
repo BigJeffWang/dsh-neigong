@@ -29,6 +29,35 @@ import { NamedSharedCredentials } from "../components/named-shared-credentials";
 const KINDS: AssetKind[] = ["skill", "prompt", "app", "connection"];
 const textareaCls = "w-full rounded-md border border-neutral-300 bg-card px-3 py-2 text-sm outline-none placeholder:text-neutral-500 focus:border-brand-500 focus:ring-2 focus:ring-brand-100";
 
+const CONNECTION_PRESETS: Record<string, { slug: string; spec: Partial<AssetSpec> }> = {
+  "neigong-hr": {
+    slug: "neigong-hr",
+    spec: {
+      title: "NeiGong-HR 智能人事系统",
+      description: "开源企业级 AI 人事操作系统（员工自助、招聘入职、制度问答、考勤与电子证明开具），默认通过内功台 ee_jwt 实名保权并执行写前人工二次确认。",
+      type: "mcp",
+      url: "http://127.0.0.1:8095/api/mcp/v1/hr",
+      auth: { type: "none" },
+      user_auth: { mode: "ee_jwt", audience: "neigong-hr", claims: ["dept", "roles"] },
+      instructions: "优先使用只读工具核对员工档期、假期与制度条款；发起请假、开具证明、录用入职或转正等变更时必须触发写前二次确认。",
+      timeout_seconds: 30,
+    },
+  },
+  "neigong-data": {
+    slug: "neigong-data",
+    spec: {
+      title: "NeiGong-Data 智能问数与知识库",
+      description: "开源企业级只读问数（MDL/Vanna NL2SQL）与 PageIndex 文档检索平台，默认通过内功台 ee_jwt 实名保权，自动执行字段脱敏与表级行级安全（RLS）。",
+      type: "mcp",
+      url: "http://127.0.0.1:8094/api/mcp/v1/projects/proj_default",
+      auth: { type: "none" },
+      user_auth: { mode: "ee_jwt", audience: "neigong-data", claims: ["dept"] },
+      instructions: "所有工具均为严格只读；调用前可先通过 list_tables / list_metrics 确认语义口径与行级隔离范围。",
+      timeout_seconds: 30,
+    },
+  },
+};
+
 function emptySpec(kind: AssetKind): AssetSpec {
   switch (kind) {
     case "skill":
@@ -419,7 +448,7 @@ export default function AssetEditorRoute({ forceKind, tabs }: { forceKind?: Asse
       </div>
     );
   }
-  return <AssetEditor key={`${id ?? "new"}:${forceKind ?? params.get("kind") ?? ""}:${params.get("from") ?? ""}:${params.get("connection") ?? ""}:${params.get("entry") ?? ""}`} forceKind={forceKind} tabs={tabs} />;
+  return <AssetEditor key={`${id ?? "new"}:${forceKind ?? params.get("kind") ?? ""}:${params.get("from") ?? ""}:${params.get("connection") ?? ""}:${params.get("entry") ?? ""}:${params.get("preset") ?? ""}:${params.get("type") ?? ""}`} forceKind={forceKind} tabs={tabs} />;
 }
 
 /**
@@ -471,17 +500,21 @@ function AssetEditor({ forceKind, tabs }: { forceKind?: AssetKind; tabs?: ReactN
   const dedicatedLink = !editing && kind === "app" && params.get("entry") === "expert";
   const canManage = kind === "connection" ? can("connections.manage") : can("plugins.manage");
   const initialConnType = !editing && kind === "connection" ? params.get("type") : null;
-  const [spec, setSpec] = useState<AssetSpec>(() => ({
+  const presetKey = !editing && kind === "connection" ? (params.get("preset") ?? "") : "";
+  const presetCfg = presetKey ? CONNECTION_PRESETS[presetKey] : undefined;
+  const buildNewSpec = (): AssetSpec => ({
     ...emptySpec(kind),
     ...(dedicatedLink ? { launch: "dedicated" as const } : {}),
     ...(initialConnType === "openapi" || initialConnType === "sql" || initialConnType === "mcp"
       ? { type: initialConnType, ...(initialConnType === "sql" ? { sql: { dialect: "postgres", schema: "public", max_rows: 100 } } : {}) }
       : {}),
-  }));
+    ...(presetCfg ? presetCfg.spec : {}),
+  });
+  const [spec, setSpec] = useState<AssetSpec>(buildNewSpec);
   // 工作台在编辑框里是 JSON 文字，提交时再解析
   const [wbText, setWbText] = useState("");
   const [tablesText, setTablesText] = useState("");
-  const [slug, setSlug] = useState("");
+  const [slug, setSlug] = useState(() => presetCfg?.slug ?? "");
   // 员工新建默认「自己用」：保存就能在自己的 Agent 终端里打开，想分享再改范围
   const [scope, setScope] = useState<Scope>(() => (!canManage && user && kind !== "connection" ? selfScope(user.id) : allScope()));
   const [delivery, setDelivery] = useState<Delivery>("optional");
@@ -514,11 +547,12 @@ function AssetEditor({ forceKind, tabs }: { forceKind?: AssetKind; tabs?: ReactN
       setTablesText("");
       setSlug(draft.data.slug);
     } else if (!editing && !fromId) {
-      setSpec({ ...emptySpec(kind), ...(dedicatedLink ? { launch: "dedicated" as const } : {}) });
+      setSpec(buildNewSpec());
       setWbText("");
       setTablesText("");
+      if (presetCfg?.slug) setSlug(presetCfg.slug);
     }
-  }, [existing.data, source.data, draft.data, editing, fromId, kind, dedicatedLink, t]);
+  }, [existing.data, source.data, draft.data, editing, fromId, kind, dedicatedLink, initialConnType, presetKey, t]);
 
   const set = (p: Partial<AssetSpec>) => setSpec((s) => ({ ...s, ...p }));
   const assets = hub.data?.assets ?? [];

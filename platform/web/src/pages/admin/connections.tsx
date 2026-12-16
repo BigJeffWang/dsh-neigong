@@ -121,6 +121,12 @@ export default function AdminConnections() {
             <p className="mt-1 text-sm text-neutral-600">{t("connections.adaptiveDesc")}</p>
           </div>
           <div className="flex flex-wrap gap-2">
+            <Button variant="secondary" size="sm" onClick={() => (isDemo ? showDemoReadOnly() : navigate("/assets/new?kind=connection&preset=neigong-hr"))}>
+              <Server size={14} /> 接入 NeiGong-HR
+            </Button>
+            <Button variant="secondary" size="sm" onClick={() => (isDemo ? showDemoReadOnly() : navigate("/assets/new?kind=connection&preset=neigong-data"))}>
+              <Database size={14} /> 接入 NeiGong-Data
+            </Button>
             <Button variant="secondary" size="sm" onClick={() => (isDemo ? showDemoReadOnly() : navigate("/assets/new?kind=connection&type=sql"))}>
               <Database size={14} /> {t("connections.adaptiveQuickSql")}
             </Button>
