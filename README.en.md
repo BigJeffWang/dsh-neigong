@@ -179,7 +179,7 @@ One pluggable foundation adapts to each company's toughest **5-minute real-world
 
 ## Official Open-Source Industry & Domain Ecosystem (Standalone Repos · Pure MCP Native Apps)
 
-Following our **"Standalone Governance Backend + Zero-Iframe, Zero-Secret Pure MCP Native Plugin"** architecture, the [`neigong-ai`](https://github.com/neigong-ai) organization publishes production-ready vertical systems that run standalone or plug seamlessly into DSH Neigong:
+Following our **"Standalone Governance Backend + Pure MCP Native Plugin (Zero Client Secrets)"** architecture, the [`neigong-ai`](https://github.com/neigong-ai) organization publishes production-ready vertical systems that run standalone or plug seamlessly into DSH Neigong:
 
 | Domain | Standalone Repo (Apache-2.0) | Native NeiGong Plugin | Key Capabilities & Security Boundaries |
 | --- | --- | --- | --- |
