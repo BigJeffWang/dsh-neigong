@@ -575,6 +575,65 @@ func TestPerUserIdentity(t *testing.T) {
 		t.Fatalf("调岗后令牌里的部门应跟着变：%s", text)
 	}
 
+	// ---- Fail-Closed 业务系统（如 NeiGong-HR）：IT 管理员本人不在业务花名册中被 403 拒签，
+	// 测试连接与同步工具时应自动回退为系统发现令牌（sub="system", sys=true）拉取完整工具目录，
+	// 员工实际调用工具时仍严格使用员工本人 ee_jwt ----
+	failClosedHR := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		claims, err := verifier.verify(t, strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "), "neigong-hr")
+		if err != nil {
+			http.Error(w, err.Error(), 401)
+			return
+		}
+		isSys, _ := claims["sys"].(bool)
+		who, _ := claims["preferred_username"].(string)
+		// IT 管理员 admin 不在 HR 花名册中 -> Fail-Closed 403
+		if !isSys && who != "alice" {
+			http.Error(w, `{"jsonrpc":"2.0","id":null,"error":{"code":-32003,"message":"花名册中无此人"}}`, 403)
+			return
+		}
+		var m struct {
+			ID     *int64 `json:"id"`
+			Method string `json:"method"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&m)
+		if m.ID == nil {
+			w.WriteHeader(202)
+			return
+		}
+		var result any
+		switch m.Method {
+		case "initialize":
+			result = map[string]any{"protocolVersion": "2025-03-26", "capabilities": map[string]any{"tools": map[string]any{}}, "serverInfo": map[string]any{"name": "neigong-hr"}, "instructions": "HR MCP"}
+		case "tools/list":
+			result = map[string]any{"tools": []map[string]any{{"name": "hr_ask_policy", "description": "Policy QA", "inputSchema": map[string]any{"type": "object"}, "annotations": map[string]any{"readOnlyHint": true}}}}
+		case "tools/call":
+			if isSys {
+				http.Error(w, `{"jsonrpc":"2.0","id":1,"error":{"code":-32003,"message":"system token cannot call tools"}}`, 403)
+				return
+			}
+			result = map[string]any{"content": []map[string]any{{"type": "text", "text": "hr_ok:" + who}}}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": *m.ID, "result": result})
+	}))
+	defer failClosedHR.Close()
+	failClosedHrSpec := map[string]any{"title": "NeiGong-HR", "type": "mcp", "url": failClosedHR.URL, "user_auth": map[string]any{"mode": "ee_jwt", "audience": "neigong-hr"}}
+	code, body = admin.do("POST", "/api/admin/connections/test", map[string]any{"slug": "neigong-hr", "spec": failClosedHrSpec}, nil)
+	expect(t, "Fail-Closed HR 试连（自动系统发现回退）", code, 200, body)
+	if !strings.Contains(string(body), `"ok":true`) || !strings.Contains(string(body), `"hr_ask_policy"`) {
+		t.Fatalf("试连应自动回退 system ee_jwt 发现完整工具：%s", body)
+	}
+	_, hrCreated := connect("接入 Fail-Closed HR（MCP）", map[string]any{"slug": "neigong-hr", "spec": failClosedHrSpec}, 201)
+	if !strings.Contains(hrCreated, `"tools":1`) {
+		t.Fatalf("创建连接同步工具应自动回退 system ee_jwt：%s", hrCreated)
+	}
+	if text, isErr := call("alice", "neigong-hr__hr_ask_policy", nil); isErr || text != "hr_ok:alice" {
+		t.Fatalf("在职员工 alice 应以本人身份成功调用 HR 工具：%v %s", isErr, text)
+	}
+	if _, isErr := call("bob", "neigong-hr__hr_ask_policy", nil); !isErr {
+		t.Fatalf("不在 HR 花名册的 bob 调用工具必须被上游 Fail-Closed 拦截")
+	}
+
 	// ---- 上游重定向到别的主机：不跟过去，凭据不会被带到别处 ----
 	var leaked atomic.Value
 	elsewhere := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

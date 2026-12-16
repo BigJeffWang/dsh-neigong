@@ -302,8 +302,44 @@ func openAPIBase(sp *assetSpec) (string, error) {
 	return spec.BaseURL, nil
 }
 
+// systemDiscoveryClient 为开启了 ee_jwt 的直连 MCP 构造系统发现客户端（sub="system", sys=true），
+// 仅用于同步工具目录与试连（initialize + tools/list），绝不用于 tools/call。
+// 当管理员本人未入驻上游业务系统（例如 IT 管理员不在 HR 花名册中）被上游 Fail-Closed 拒签时，
+// 回退使用该系统令牌完成工具目录同步。
+func (s *Server) systemDiscoveryClient(ctx context.Context, a *store.Asset, sp *assetSpec, base string, secretOverride *string) (*mcp.Client, error) {
+	if sp == nil || sp.Type != "mcp" || sp.UserAuth == nil || sp.UserAuth.Mode != userAuthEEJWT {
+		return nil, errors.New("连接未启用 ee_jwt")
+	}
+	h, err := s.connHeader(ctx, a.ID, sp, secretOverride)
+	if err != nil {
+		return nil, err
+	}
+	aud := sp.UserAuth.Audience
+	if aud == "" {
+		aud = a.Slug
+	}
+	signHeader := func(ctx context.Context) (http.Header, error) {
+		tok, err := s.signSystemJWT(ctx, aud, base)
+		if err != nil {
+			return nil, err
+		}
+		uh := http.Header{}
+		if sp.UserAuth.Header == "" {
+			uh.Set("Authorization", "Bearer "+tok)
+		} else {
+			uh.Set(sp.UserAuth.Header, tok)
+		}
+		return uh, nil
+	}
+	if _, err := signHeader(ctx); err != nil {
+		return nil, err
+	}
+	return &mcp.Client{URL: sp.URL, Header: h, HC: s.connHTTP(sp), Dynamic: signHeader}, nil
+}
+
 // syncConnectionTools 重新发现工具并替换清单，返回工具数。
-// 连接带员工身份时，用 v（点同步的管理员）自己的身份去取工具清单；base 是他访问 dsh-neigong 的地址。
+// 连接带员工身份时，先用 v（点同步的管理员）自己的身份去取工具清单；
+// 若开启了 ee_jwt 且管理员本人不在上游业务系统花名册中被拒签，自动回退为系统发现令牌（sub="system"）同步完整目录。
 func (s *Server) syncConnectionTools(ctx context.Context, id int64, v viewer, base string) (int, error) {
 	a, err := s.store.GetAsset(ctx, id)
 	if err != nil {
@@ -336,6 +372,16 @@ func (s *Server) syncConnectionTools(ctx context.Context, id int64, v viewer, ba
 	tools, _, err := s.discoverTools(ctx, sp, client)
 	if err != nil {
 		s.dropConnClient(id)
+		if !sp.Extension.service() && sp.Type == "mcp" && sp.UserAuth != nil && sp.UserAuth.Mode == userAuthEEJWT {
+			if sysClient, serr := s.systemDiscoveryClient(ctx, a, sp, base, nil); serr == nil {
+				if sysTools, _, derr := s.discoverTools(ctx, sp, sysClient); derr == nil {
+					tools = sysTools
+					err = nil
+				}
+			}
+		}
+	}
+	if err != nil {
 		return 0, err
 	}
 	if err := s.store.ReplaceConnectionTools(ctx, id, tools); err != nil {
@@ -899,11 +945,11 @@ func (s *Server) handleConnTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var client *mcp.Client
+	var probe *store.Asset
 	if sp.Type == "mcp" {
 		client = &mcp.Client{URL: sp.URL, Header: h, HC: s.connHTTP(sp)}
 		if sp.UserAuth != nil {
 			// 试连时用点「测试」的管理员自己的身份；user_secret 的连接还没保存时没法填凭据，只带共享凭据去试
-			var probe *store.Asset
 			if req.ID > 0 {
 				probe, _ = s.store.GetAsset(ctx, req.ID)
 			}
@@ -950,6 +996,13 @@ func (s *Server) handleConnTest(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	tools, instructions, err := s.discoverTools(ctx, sp, client)
+	if err != nil && !sp.Extension.service() && sp.Type == "mcp" && sp.UserAuth != nil && sp.UserAuth.Mode == userAuthEEJWT && probe != nil {
+		if sysClient, serr := s.systemDiscoveryClient(ctx, probe, sp, s.callerBase(r), req.Secret); serr == nil {
+			if sysTools, sysInst, derr := s.discoverTools(ctx, sp, sysClient); derr == nil {
+				tools, instructions, err = sysTools, sysInst, nil
+			}
+		}
+	}
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": err.Error(), "latency_ms": time.Since(start).Milliseconds()})
 		return
