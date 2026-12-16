@@ -439,7 +439,7 @@ export default function Login() {
               <div className="text-[11px] font-semibold tracking-[0.14em] text-emerald-400/90 uppercase">
                 Enterprise AI Unified Entrypoint
               </div>
-              <h2 className="text-[clamp(1.75rem,2.7vw,2.45rem)] leading-[1.18] font-semibold tracking-tight text-white">
+              <h2 className="text-[clamp(1.9rem,2.6vw,2.65rem)] leading-[1.18] font-semibold tracking-tight text-white">
                 {isZh ? (
                   <>
                     企业唯一的
@@ -452,7 +452,7 @@ export default function Login() {
                   </>
                 )}
               </h2>
-              <p className="max-w-md text-[13.5px] leading-relaxed text-white/65">
+              <p className="max-w-xl text-[14px] leading-relaxed text-white/65">
                 {isZh
                   ? "推理与本地文件协作在员工本机执行；模型网关、外部业务连接、真实员工身份保权与写前治理统一由内功台托管。"
                   : "Reasoning and local file workflows run on employee machines, while model gateways, external connections, real-user identity, and write governance stay centralized."}

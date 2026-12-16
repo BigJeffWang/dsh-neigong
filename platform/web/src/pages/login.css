@@ -1,14 +1,16 @@
 .login-page {
   display: grid;
-  grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
+  grid-template-columns: minmax(0, 1.04fr) minmax(0, 0.96fr);
   min-height: 100svh;
   background: var(--background);
 }
 
-/* 左侧高对比黑曜石旗舰展示面板（彻底消除大面积灰白空洞） */
+/* 左侧高对比黑曜石旗舰展示面板：在 1440p 与 2K/4K 宽屏上保持居中黄金比例 */
 .login-art {
   position: relative;
-  margin: 16px 0 16px 16px;
+  display: flex;
+  flex-direction: column;
+  margin: 18px 0 18px 18px;
   border-radius: 24px;
   overflow: hidden;
   background-color: #0c0e12;
@@ -27,10 +29,10 @@
 
 .login-art-glow {
   position: absolute;
-  inset: -20% -10% auto -10%;
-  height: 55%;
+  inset: -15% -10% auto -10%;
+  height: 60%;
   pointer-events: none;
-  background: radial-gradient(62% 85% at 22% 0%, rgba(16, 163, 127, 0.22), transparent 72%);
+  background: radial-gradient(70% 80% at 50% 0%, rgba(16, 163, 127, 0.2), transparent 72%);
 }
 
 .login-art-inner {
@@ -39,9 +41,12 @@
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 28px;
-  height: 100%;
-  padding: clamp(28px, 3.4vw, 44px);
+  gap: 32px;
+  flex: 1;
+  width: 100%;
+  max-width: 660px;
+  margin-inline: auto;
+  padding: clamp(32px, 3.6vw, 52px) clamp(28px, 3.2vw, 44px);
 }
 
 .login-brand-mark {
@@ -80,13 +85,13 @@
 .login-art-body {
   display: flex;
   flex-direction: column;
-  gap: 24px;
-  max-width: 540px;
+  gap: 28px;
+  width: 100%;
 }
 
 .login-arch-panel {
   border-radius: 16px;
-  padding: 18px;
+  padding: 20px;
   background: rgba(255, 255, 255, 0.045);
   border: 1px solid rgba(255, 255, 255, 0.1);
   backdrop-filter: blur(10px);
@@ -94,7 +99,7 @@
 
 .login-arch-node {
   border-radius: 11px;
-  padding: 12px;
+  padding: 14px;
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.08);
 }
