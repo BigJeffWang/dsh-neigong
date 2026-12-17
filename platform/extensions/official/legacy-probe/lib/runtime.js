@@ -4,7 +4,7 @@
 import { createRequire } from 'node:module'
 import { existsSync, readFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
-import { dirname, join, resolve as resolvePath } from 'node:path'
+import { dirname, join, posix as posixPath, resolve as resolvePath, win32 as win32Path } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { BLOCKED_PROCESS_FAMILIES, resolveProcessFamilies } from './profiles.js'
 
@@ -146,11 +146,12 @@ export function resolveNodeInterpreter(options = {}) {
     probeVersion = defaultProbeNodeVersion,
   } = options
 
+  const pathOps = platform === 'win32' ? win32Path : posixPath
   const exe = platform === 'win32' ? 'node.exe' : 'node'
   const candidates = []
   const normalizeCommand = (value) => {
     const trimmed = value.trim()
-    return /[\\/]/.test(trimmed) ? resolvePath(trimmed) : trimmed
+    return /[\\/]/.test(trimmed) ? pathOps.resolve(trimmed) : trimmed
   }
   const push = (value, isElectron = false) => {
     if (typeof value !== 'string' || value.trim() === '') return
@@ -175,25 +176,26 @@ export function resolveNodeInterpreter(options = {}) {
   }
 
   for (const dir of String(env.PATH ?? '').split(platform === 'win32' ? ';' : ':')) {
-    if (dir.trim() !== '') push(join(dir.trim(), exe), false)
+    if (dir.trim() !== '') push(pathOps.join(dir.trim(), exe), false)
   }
   if (platform === 'win32') {
     for (const key of ['ProgramFiles', 'ProgramFiles(x86)']) {
-      if (env[key]) push(join(env[key], 'nodejs', exe), false)
+      if (env[key]) push(pathOps.join(env[key], 'nodejs', exe), false)
     }
   } else {
     push('/opt/homebrew/bin/node', false)
     push('/usr/local/bin/node', false)
     push('/usr/bin/node', false)
   }
-  if (!candidates.some((c) => c.path === resolvePath(execPath))) {
+  const normalizedExecPath = normalizeCommand(execPath)
+  if (!candidates.some((c) => c.path === normalizedExecPath)) {
     push(execPath, runningInElectron)
   }
 
   const rejected = []
   for (const candidate of candidates) {
     if (/[\\/]/.test(candidate.path) && !exists(candidate.path)) continue
-    const ver = candidate.path === resolvePath(execPath) && versions?.node
+    const ver = candidate.path === normalizedExecPath && versions?.node
       ? `v${versions.node}`
       : probeVersion(candidate.path, candidate.isElectron)
     if (!ver) continue

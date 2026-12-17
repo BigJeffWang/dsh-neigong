@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -20,6 +21,11 @@ func writeFakeExecutable(t *testing.T, name, body string) {
 }
 
 func TestSetupDesktopShell(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		if _, err := exec.LookPath("sh"); err != nil {
+			t.Skip("Windows 环境未找到 sh，跳过 setup.sh 集成测试")
+		}
+	}
 	ts, admin := setupScriptServer(t)
 	code, body := admin.do("POST", "/api/admin/connect/publish", map[string]bool{"force": true}, nil)
 	expect(t, "发布接入插件", code, 200, body)
@@ -103,8 +109,11 @@ exit 1`+"\n")
 		}
 	}
 	info, err := os.Stat(profileNpmrc)
-	if err != nil || info.Mode().Perm() != 0o600 {
-		t.Fatalf("profile .npmrc 权限应为 600：%v %v", info, err)
+	if err != nil {
+		t.Fatalf("读取 profile .npmrc 失败：%v", err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Fatalf("profile .npmrc 权限应为 600：%v", info)
 	}
 
 	noProfileHome := filepath.Join(root, "no-profile-home")
@@ -191,8 +200,12 @@ exit 1`+"\n")
 	if err != nil || strings.TrimSpace(string(pendingBytes)) != "ent_at_device_neigong" {
 		t.Fatalf("token.pending 应写入 ~/.dsh-neigong/dsh-ent/token.pending：%q %v", pendingBytes, err)
 	}
-	if pInfo, err := os.Stat(pendingPath); err != nil || pInfo.Mode().Perm() != 0o600 {
-		t.Fatalf("token.pending 权限应为 600：%v %v", pInfo, err)
+	pInfo, err := os.Stat(pendingPath)
+	if err != nil {
+		t.Fatalf("读取 token.pending 失败：%v", err)
+	}
+	if runtime.GOOS != "windows" && pInfo.Mode().Perm() != 0o600 {
+		t.Fatalf("token.pending 权限应为 600：%v", pInfo)
 	}
 	if _, err := os.Stat(filepath.Join(deviceHome, ".dsh", "dsh-ent")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("原版 ~/.dsh 不应被设备登录脚本创建 dsh-ent 目录：%v", err)

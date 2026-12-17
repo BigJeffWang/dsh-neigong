@@ -52,7 +52,9 @@ test("凭据库不可用时本地文件与 .env 兜底", async () => {
   const tokens = new TokenManager(ctx as any, normalizeConfig({ base: "http://localhost" }));
   await tokens.set("ent_at_local");
   assert.equal(fs.readFileSync(tokens.tokenPath(), "utf8").trim(), "ent_at_local");
-  assert.equal(fs.statSync(tokens.tokenPath()).mode & 0o777, 0o600);
+  if (process.platform !== "win32") {
+    assert.equal(fs.statSync(tokens.tokenPath()).mode & 0o777, 0o600);
+  }
   assert.match(fs.readFileSync(tokens.envPath(), "utf8"), /ENT_TOKEN=ent_at_local/);
   assert.equal((await tokens.resolve())?.value, "ent_at_local");
   await tokens.unset("ent_at_local");
@@ -85,7 +87,9 @@ test("npmrc 写进 profile 目录：保留其它行，替换令牌，补上作�
   assert.equal(await tokens.syncNpmrc("new"), true);
   assert.equal(fs.readFileSync(file, "utf8"),
     "registry=https://npm.example\n@acme:registry=http://localhost/npm/\n@lab:registry=http://localhost/npm/\n//localhost/npm/:_authToken=new\n");
-  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  if (process.platform !== "win32") {
+    assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  }
   assert.equal(await tokens.npmrcMatches("new"), true);
   assert.equal(await tokens.syncNpmrc("new"), false, "内容没变不应重写");
   assert.equal(fs.existsSync(path.join(home, ".npmrc")), false);

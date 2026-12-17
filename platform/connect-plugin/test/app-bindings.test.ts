@@ -15,7 +15,9 @@ test("应用绑定读写、解除与参数校验", () => {
   bindings.bind("expense-app", "session-1");
   assert.equal(bindings.list()["expense-app"].sessionId, "session-1");
   assert.ok(bindings.list()["expense-app"].updatedAt);
-  assert.equal(fs.statSync(bindings.file).mode & 0o777, 0o600);
+  if (process.platform !== "win32") {
+    assert.equal(fs.statSync(bindings.file).mode & 0o777, 0o600);
+  }
   bindings.unbind("expense-app");
   assert.deepEqual(bindings.list(), {});
   assert.throws(() => bindings.bind("Bad Name", "session"), /微应用名/);
