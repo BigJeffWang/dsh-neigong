@@ -14,7 +14,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"sort"
@@ -134,10 +133,9 @@ func startExtension(dir, run, eeURL string, stderr io.Writer) (string, *syncBuff
 		return "", nil, nil, err
 	}
 	url := "http://" + addr
-	cmd := exec.Command("sh", "-c", run)
+	cmd := newExtensionCommand(run)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "DSH_NEIGONG_URL="+eeURL, "EXTENSION_ADDR="+addr, "EXTENSION_URL="+url, "DSH_NEIGONG_INSECURE=")
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	logs := &syncBuffer{}
 	cmd.Stdout, cmd.Stderr = logs, logs
 	if err := cmd.Start(); err != nil {
@@ -146,13 +144,7 @@ func startExtension(dir, run, eeURL string, stderr io.Writer) (string, *syncBuff
 	exited := make(chan error, 1)
 	go func() { exited <- cmd.Wait() }()
 	stop := func() {
-		// 连同它起的子进程一起停（go run 会再起一个进程）
-		_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
-		select {
-		case <-exited:
-		case <-time.After(3 * time.Second):
-			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
-		}
+		stopExtensionProcess(cmd, exited)
 	}
 	deadline := time.Now().Add(120 * time.Second)
 	hc := &http.Client{Timeout: 2 * time.Second}

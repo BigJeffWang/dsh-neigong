@@ -20,6 +20,7 @@ test('resolveNodeInterpreter 在 Electron 桌面端满足版本时自动开启 E
     execPath: '/Applications/DSH.app/Contents/MacOS/DSH',
     versions: { node: '24.23.0', electron: '44.7.0' },
     env: { PATH: '' },
+    platform: 'darwin',
     exists: (p) => p === '/Applications/DSH.app/Contents/MacOS/DSH',
   })
   assert.equal(res.ok, true)
@@ -55,4 +56,20 @@ test('resolveNodeInterpreter 找不到合格 Node 时返回清晰的中文修复
   assert.equal(res.ok, false)
   assert.match(res.error, /24\.23\.0/)
   assert.match(res.error, /nodeCommand/)
+})
+
+test('resolveNodeInterpreter 在 Windows 平台按 win32 路径与分号 PATH 查找外部合格 Node', () => {
+  const target = 'C:\\Program Files\\nodejs\\node.exe'
+  const res = resolveNodeInterpreter({
+    requiredRange: REA_RANGE,
+    execPath: 'C:\\old\\node.exe',
+    versions: { node: '24.21.0' },
+    env: { PATH: 'C:\\tools;C:\\Program Files\\nodejs' },
+    platform: 'win32',
+    exists: (p) => p === 'C:\\old\\node.exe' || p === target,
+    probeVersion: (p) => (p === target ? 'v24.23.0' : 'v24.21.0'),
+  })
+  assert.equal(res.ok, true)
+  assert.equal(res.path, target)
+  assert.equal(res.electronRunAsNode, false)
 })

@@ -51,7 +51,9 @@ test("改过的地址存进 DSH_HOME，下次启动沿用；恢复默认删掉�
   assert.equal(config.base, "https://ee.example.com", "保存后插件里所有请求立即用新地址");
   assert.equal(changes, 1);
   assert.equal(readBaseOverride(), "https://ee.example.com");
-  assert.equal(fs.statSync(serverSettingsPath()).mode & 0o777, 0o600);
+  if (process.platform !== "win32") {
+    assert.equal(fs.statSync(serverSettingsPath()).mode & 0o777, 0o600);
+  }
 
   // 重启：插件包里还是旧地址，但沿用改过的
   const restarted = normalizeConfig({ base: "http://localhost:8080" });

@@ -27,7 +27,11 @@ if (process.argv.includes('--verify') || !existsSync(manifest)) {
   }
   console.log('Verified embedded Ent Agent plugin')
 } else {
-  execFileSync('pnpm', ['run', 'build:artifacts'], { cwd: agent, stdio: 'inherit' })
+  execFileSync('pnpm', ['run', 'build:artifacts'], {
+    cwd: agent,
+    stdio: 'inherit',
+    shell: process.platform === 'win32',
+  })
   workbenchSnapshot(agent, false)
   const pkg = JSON.parse(readFileSync(manifest, 'utf8'))
   const lib = path.join(path.dirname(manifest), 'lib')
