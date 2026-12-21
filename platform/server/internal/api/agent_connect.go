@@ -53,7 +53,7 @@ func (s *Server) handleConnectReplay(w http.ResponseWriter, r *http.Request) {
 	if sp.Type == "sql" {
 		dsn := strings.TrimSpace(req.Secret)
 		if dsn == "" {
-			writeErr(w, http.StatusBadRequest, "受控只读 SQL 连接需要在 secret 中传入只读数据库 DSN（postgres://...）")
+			writeErr(w, http.StatusBadRequest, "受控只读 SQL 连接需要在 secret 中传入只读数据库 DSN（postgres://... 或 mysql://...）")
 			return
 		}
 		cfg := sqlConfigFromSpec(&sp, "")
@@ -70,7 +70,7 @@ func (s *Server) handleConnectReplay(w http.ResponseWriter, r *http.Request) {
 			"ok":          true,
 			"schema":      info,
 			"tools_found": []string{"sql_schema", "sql_query"},
-			"hint":        fmt.Sprintf("受控只读 PostgreSQL（%s）试连成功，发现 %d 张可读表/视图；只读事务与 SQL 护栏已就绪，可以 create 了。", info.Schema, len(info.Tables)),
+			"hint":        fmt.Sprintf("受控只读 %s（%s）试连成功，发现 %d 张可读表/视图；只读事务与 SQL 护栏已就绪，可以 create 了。", sqlDialectLabel(info.Dialect), info.Schema, len(info.Tables)),
 		}
 		sampleQuery := strings.TrimSpace(req.Sample.Body)
 		if sampleQuery == "" {
@@ -366,7 +366,7 @@ func init() {
 	for k, v := range map[string]*agentSpec{
 		"POST /api/me/connections/replay": {
 			Tool: "ent_connect", Action: "replay",
-			Summary: "用草稿配置验证连通性与真实输出：支持 OpenAPI 样例重放、MCP 工具发现、以及受控只读 PostgreSQL（Schema 探测 + 只读样例查询）",
+			Summary: "用草稿配置验证连通性与真实输出：支持 OpenAPI 样例重放、MCP 工具发现、以及受控只读 SQL（PostgreSQL / MySQL Schema 探测 + 只读样例查询）",
 			En:      "Replay a working sample or test SQL/MCP connection", Effect: effRead,
 			Params: []agentParam{
 				{Name: "spec", Type: "object", Required: true, In: "body", Desc: "连接配置（{type: 'openapi'|'mcp'|'sql', ...}）"},

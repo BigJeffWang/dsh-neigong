@@ -569,7 +569,10 @@ function AssetDetail() {
                 <Info label={t("connections.type")}>{a.spec.type === "desktop" ? t("connections.typeDesktop") : a.spec.type === "sql" ? t("connections.typeSql") : a.spec.type === "openapi" ? t("connections.typeOpenapi") : t("connections.typeMcp")}</Info>
                 {a.spec.type === "sql" && a.spec.sql && (
                   <>
-                    <Info label={t("connections.sqlSummarySchema")}><span className="font-mono text-xs">{a.spec.sql.schema || "public"}</span></Info>
+                    <Info label={t("connections.sqlSummaryDialect")}>{a.spec.sql.dialect === "mysql" ? t("connections.sqlDialectMysql") : t("connections.sqlDialectPostgres")}</Info>
+                    <Info label={t("connections.sqlSummarySchema")}>
+                      <span className="font-mono text-xs">{a.spec.sql.schema || (a.spec.sql.dialect === "mysql" ? t("connections.sqlSummaryAutoDb") : "public")}</span>
+                    </Info>
                     <Info label={t("connections.sqlSummaryTables")}>
                       {a.spec.sql.allowed_tables?.length ? <span className="font-mono text-xs">{a.spec.sql.allowed_tables.join(", ")}</span> : t("connections.sqlSummaryAllTables")}
                     </Info>

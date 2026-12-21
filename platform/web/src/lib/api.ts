@@ -1053,7 +1053,7 @@ export interface AssetSpec {
   url?: string;
   auth?: { type: "none" | "bearer" | "header" | "signature"; header?: string; shared_name?: string; sign?: { sign_header?: string; signature: string; digest?: string; headers?: Record<string, string> } };
   sql?: {
-    dialect?: "postgres";
+    dialect?: "postgres" | "mysql";
     schema?: string;
     allowed_tables?: string[];
     max_rows?: number;

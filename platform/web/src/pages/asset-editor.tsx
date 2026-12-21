@@ -121,7 +121,8 @@ function ConnectionFields({ spec, set, secret, setSecret, secretHint, slug, asse
   const [sqlTablesDraft, setSqlTablesDraft] = useState<string | null>(null);
   const isSql = spec.type === "sql";
   const sqlCfg = spec.sql ?? { dialect: "postgres" as const, schema: "public", max_rows: 100 };
-  const patchSql = (p: Partial<NonNullable<AssetSpec["sql"]>>) => set({ sql: { dialect: "postgres", schema: sqlCfg.schema || "public", ...sqlCfg, ...p } });
+  const sqlDialect = sqlCfg.dialect === "mysql" ? "mysql" : "postgres";
+  const patchSql = (p: Partial<NonNullable<AssetSpec["sql"]>>) => set({ sql: { dialect: sqlDialect, ...sqlCfg, ...p } });
   const sqlTablesValue = sqlTablesDraft ?? (sqlCfg.allowed_tables ?? []).join(", ");
   const patchInject = (key: "body_lock" | "query_lock", val: unknown) => {
     const next: { body_lock?: unknown; query_lock?: unknown } = { ...(spec.inject ?? {}) };
@@ -152,6 +153,23 @@ function ConnectionFields({ spec, set, secret, setSecret, secretHint, slug, asse
     return (
       <>
         <Notice>{t("connections.sqlSafetyNote")}</Notice>
+        <Field label={t("connections.sqlDialect")}>
+          <Segmented
+            value={sqlDialect}
+            onChange={(dialect) => {
+              const curSchema = (sqlCfg.schema ?? "").trim();
+              if (dialect === "mysql") {
+                patchSql({ dialect, schema: curSchema === "public" ? "" : curSchema });
+              } else {
+                patchSql({ dialect, schema: curSchema || "public" });
+              }
+            }}
+            options={[
+              { value: "postgres" as const, label: t("connections.sqlDialectPostgres") },
+              { value: "mysql" as const, label: t("connections.sqlDialectMysql") },
+            ]}
+          />
+        </Field>
         <Field label={t("connections.sqlDsn")} hint={t("connections.sqlDsnHint")}>
           <PasswordInput
             label={t("connections.sqlDsn")}
@@ -159,12 +177,23 @@ function ConnectionFields({ spec, set, secret, setSecret, secretHint, slug, asse
             autoComplete="new-password"
             value={secret}
             onChange={(e) => setSecret(e.target.value)}
-            placeholder={secretHint ? t("connections.secretSet", { hint: secretHint }) : "postgres://readonly:***@10.0.0.10:5432/erp?sslmode=disable"}
+            placeholder={
+              secretHint
+                ? t("connections.secretSet", { hint: secretHint })
+                : sqlDialect === "mysql"
+                  ? "mysql://readonly:***@10.0.0.10:3306/erp"
+                  : "postgres://readonly:***@10.0.0.10:5432/erp?sslmode=disable"
+            }
           />
         </Field>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label={t("connections.sqlSchema")}>
-            <input className={cx(inputCls, "font-mono")} value={sqlCfg.schema ?? "public"} onChange={(e) => patchSql({ schema: e.target.value })} placeholder="public" />
+            <input
+              className={cx(inputCls, "font-mono")}
+              value={sqlCfg.schema ?? (sqlDialect === "postgres" ? "public" : "")}
+              onChange={(e) => patchSql({ schema: e.target.value })}
+              placeholder={sqlDialect === "mysql" ? t("connections.sqlSchemaMysqlPlaceholder") : "public"}
+            />
           </Field>
           <Field label={t("connections.sqlMaxRows")}>
             <input className={cx(inputBase, "w-28")} type="number" min={1} max={500} value={sqlCfg.max_rows ?? 100} onChange={(e) => patchSql({ max_rows: Number(e.target.value) })} />
@@ -605,14 +634,16 @@ function AssetEditor({ forceKind, tabs }: { forceKind?: AssetKind; tabs?: ReactN
       case "connection":
         if (spec.type === "desktop") return { ...base, type: "desktop" };
         if (spec.type === "sql") {
+          const dialect = spec.sql?.dialect === "mysql" ? "mysql" : "postgres";
+          const schema = spec.sql?.schema?.trim() || (dialect === "postgres" ? "public" : "");
           const col = spec.sql?.row_scope_column?.trim();
           const tables = (spec.sql?.allowed_tables ?? []).map((x) => x.trim()).filter(Boolean);
           return {
             ...base,
             type: "sql",
             sql: {
-              dialect: "postgres",
-              schema: spec.sql?.schema?.trim() || "public",
+              dialect,
+              ...(schema ? { schema } : {}),
               ...(tables.length > 0 ? { allowed_tables: tables } : {}),
               ...(spec.sql?.max_rows ? { max_rows: spec.sql.max_rows } : {}),
               ...(col ? { row_scope_column: col, row_scope_var: spec.sql?.row_scope_var?.trim() || "{{user.department}}" } : {}),

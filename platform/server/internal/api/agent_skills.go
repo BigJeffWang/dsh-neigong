@@ -393,7 +393,7 @@ func fieldEngineerBody(set *store.AppSettings, t func(string) string, v viewer) 
 	b.WriteString("- **现场自适应接入决策（不设限，按安全性排序）**：\n")
 	b.WriteString("  1. **首选 · 带用户态权限的应用 API**：能看到标准 HTTP/JSON 或 Swagger/OpenAPI 时，优先用 `OpenAPI + ee_jwt / user_secret + body_lock`，保留业务口径且权限最安全。\n")
 	b.WriteString("  2. **无文档签名/老 Cookie 接口**：转交 `ent-legacy-probe` + `ent-extension-dev` 拆解前端签名或构建声明式/`legacy-local` 扩展。\n")
-	b.WriteString("  3. **现场仅提供只读库/视图**：用受控只读 SQL 连接（`type: \"sql\"`，PostgreSQL 只读账号 + `allowed_tables` 白名单 + `row_scope_column` 按 `{{user.department}}` 隔离）。\n")
+	b.WriteString("  3. **现场仅提供只读库/视图**：用受控只读 SQL 连接（`type: \"sql\"`，PostgreSQL / MySQL 只读账号 + `allowed_tables` 白名单 + `row_scope_column` 按 `{{user.department}}` 隔离）。\n")
 	b.WriteString("  4. **彻底无接口老 C/S 桌面软件**：明确告知先用只读 GUI 观察与导出方案，高风险点击必须加人工确认。\n")
 	b.WriteString("  5. **纯文档/轻量台账**：直接用飞书/腾讯文档连接器或微应用自带 `tables`。\n\n")
 

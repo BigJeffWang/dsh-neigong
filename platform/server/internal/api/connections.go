@@ -216,6 +216,9 @@ func (s *Server) discoverTools(ctx context.Context, sp *assetSpec, client *mcp.C
 			schemaDesc += "（白名单表：" + strings.Join(sp.SQL.AllowedTables, ", ") + "）"
 		}
 		queryDesc := "执行只读 SELECT / WITH 查询语句（系统自动加只读事务、超时保护与行数上限"
+		if sp.SQL != nil && len(sp.SQL.AllowedTables) > 0 {
+			queryDesc += "；强制校验表名白名单"
+		}
 		if sp.SQL != nil && sp.SQL.RowScopeColumn != "" {
 			queryDesc += fmt.Sprintf("；强制按 %s 自动行级隔离", sp.SQL.RowScopeColumn)
 		}
@@ -556,7 +559,12 @@ func (s *Server) validateToolArgs(ctx context.Context, a *store.Asset, t *store.
 		}
 		if t.Name == "sql_query" {
 			q, _ := m["query"].(string)
-			if _, err := sqlconn.ValidateReadOnlySQL(q); err != nil {
+			cfg := sqlConfigFromSpec(sp, "")
+			if cfg.Dialect == sqlconn.DialectMySQL && cfg.Schema == "" {
+				if _, err := sqlconn.ValidateReadOnlySQLForDialect(q, cfg.Dialect); err != nil {
+					return err
+				}
+			} else if _, err := sqlconn.ValidateQuery(q, cfg); err != nil {
 				return err
 			}
 		}
@@ -973,7 +981,7 @@ func (s *Server) handleConnTest(w http.ResponseWriter, r *http.Request) {
 	if sp.Type == "sql" {
 		dsn, derr := s.connSecret(ctx, req.ID, sp, req.Secret)
 		if derr != nil || strings.TrimSpace(dsn) == "" {
-			msg := "请输入只读数据库连接 DSN（postgres://...）"
+			msg := "请输入只读数据库连接 DSN（postgres://... 或 mysql://...）"
 			if derr != nil {
 				msg = derr.Error()
 			}
@@ -990,7 +998,7 @@ func (s *Server) handleConnTest(w http.ResponseWriter, r *http.Request) {
 			"ok":           true,
 			"tools":        tools,
 			"schema":       info,
-			"instructions": fmt.Sprintf("已连接 PostgreSQL（%s），发现 %d 张只读表/视图。", info.Schema, len(info.Tables)),
+			"instructions": fmt.Sprintf("已连接 %s（%s），发现 %d 张只读表/视图。", sqlDialectLabel(info.Dialect), info.Schema, len(info.Tables)),
 			"latency_ms":   time.Since(start).Milliseconds(),
 		})
 		return
@@ -1028,10 +1036,16 @@ func (s *Server) callerBase(r *http.Request) string {
 	return base
 }
 
+func sqlDialectLabel(dialect string) string {
+	if strings.EqualFold(strings.TrimSpace(dialect), sqlconn.DialectMySQL) {
+		return "MySQL"
+	}
+	return "PostgreSQL"
+}
+
 func sqlConfigFromSpec(sp *assetSpec, rowScopeVal string) sqlconn.Config {
 	cfg := sqlconn.Config{
-		Dialect:       "postgres",
-		Schema:        "public",
+		Dialect:       sqlconn.DialectPostgres,
 		RowScopeValue: rowScopeVal,
 	}
 	if sp != nil {
@@ -1040,13 +1054,14 @@ func sqlConfigFromSpec(sp *assetSpec, rowScopeVal string) sqlconn.Config {
 			if sp.SQL.Dialect != "" {
 				cfg.Dialect = sp.SQL.Dialect
 			}
-			if sp.SQL.Schema != "" {
-				cfg.Schema = sp.SQL.Schema
-			}
+			cfg.Schema = strings.TrimSpace(sp.SQL.Schema)
 			cfg.AllowedTables = sp.SQL.AllowedTables
 			cfg.MaxRows = sp.SQL.MaxRows
 			cfg.RowScopeColumn = sp.SQL.RowScopeColumn
 		}
+	}
+	if cfg.Dialect != sqlconn.DialectMySQL && cfg.Schema == "" {
+		cfg.Schema = "public"
 	}
 	return cfg
 }

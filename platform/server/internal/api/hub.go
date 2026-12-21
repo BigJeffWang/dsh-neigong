@@ -624,18 +624,16 @@ func validateSQLSpec(sp *assetSpec) string {
 	if sp.SQL == nil {
 		sp.SQL = &connSQL{}
 	}
-	sp.SQL.Dialect = strings.ToLower(strings.TrimSpace(sp.SQL.Dialect))
-	if sp.SQL.Dialect == "" {
-		sp.SQL.Dialect = "postgres"
+	d, err := sqlconn.NormalizeDialect(sp.SQL.Dialect)
+	if err != nil {
+		return "当前受控只读 SQL 仅支持 postgres 或 mysql"
 	}
-	if sp.SQL.Dialect != "postgres" {
-		return "当前受控只读 SQL 仅支持 postgres"
-	}
+	sp.SQL.Dialect = d
 	sp.SQL.Schema = strings.TrimSpace(sp.SQL.Schema)
-	if sp.SQL.Schema == "" {
+	if sp.SQL.Dialect == sqlconn.DialectPostgres && sp.SQL.Schema == "" {
 		sp.SQL.Schema = "public"
 	}
-	if !sqlconn.ValidateIdentifier(sp.SQL.Schema) {
+	if sp.SQL.Schema != "" && !sqlconn.ValidateIdentifier(sp.SQL.Schema) {
 		return "Schema 名称不合法，只能包含字母、数字和下划线"
 	}
 	if len(sp.SQL.AllowedTables) > 100 {
