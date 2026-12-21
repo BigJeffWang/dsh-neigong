@@ -61,7 +61,7 @@ docker compose -f integrations/espocrm/docker-compose.yml down -v
 
 ## 四、真实联调踩坑记录（EspoCRM 9）
 
-1. **无原生切人头（Impersonation）**：EspoCRM REST API 不支持 `Sudo` 类请求头，必须按真实员工对应的 API User 动态注入本人 `X-Api-Key`；代理在业务请求阶段不会转发管理员 `Authorization` 头。
-2. **敏感实体路径大小写敏感封禁**：EspoCRM 实体接口采用大驼峰（如 `/api/v1/User`、`/api/v1/Role`），代理必须按规范化路径做**大小写不敏感前缀封禁**，同时放行 `/api/v1/App/user` 供员工自查身份。
+1. **无原生切人头（Impersonation）与 API User 认证模式**：EspoCRM REST API 不支持 `Sudo` 类请求头，必须为员工创建 `type = api` 且 `authMethod = ApiKey`（非 `Hmac`，后者需签名计算，仅注入 `X-Api-Key` 会返回 401）的 API User；代理在业务请求阶段不会转发管理员 `Authorization` 头。按邮箱自动对齐时，代理会自动仅筛选 `type = api` 账号，避免与员工同邮箱的网页登录账号（`type = regular`）冲突。
+2. **敏感实体路径段大小写不敏感封禁**：EspoCRM 实体接口采用大驼峰（如 `/api/v1/User`、`/api/v1/ApiUser`、`/api/v1/Role`），代理按规范化路径段做**大小写不敏感封禁**（如 `/api/v1/user/`、`/api/v1/apiuser/`、`/api/v1/role/`，既拦截 `/api/v1/User` 与 `/api/v1/User/{id}`，又不误伤 `/api/v1/App/user` 或同前缀自定义实体如 `/api/v1/TeamTarget`）。
 3. **字段级 ACL 写静默丢弃与读剥离**：当角色把 `Account.sicCode` 设为 `read: "no", edit: "no"` 时，`GET` 响应会直接省略该键，而 `POST` 携带该字段时不会报错、会被服务端静默丢弃。
 4. **`Own`/`Team` 角色经 API 建单需显式归属**：经 API 创建客户/商机时建议显式传 `assignedUserId` 与 `teamsIds`（或在 EspoCRM Formula 中自动补齐），避免创建出无团队归属的孤儿记录。

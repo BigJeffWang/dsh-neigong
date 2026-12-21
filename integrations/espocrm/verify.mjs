@@ -553,7 +553,7 @@ async function main() {
     assert(!carolAcc.isError && carolAcc.json.sicCode === "MARGIN-EAST-A", `E11 carol sicCode: ${carolAcc.text}`);
     assert(!aliceAcc.isError && !("sicCode" in aliceAcc.json), `E11 alice leaked sicCode: ${aliceAcc.text}`);
     assert(!daveAcc.isError && !("sicCode" in daveAcc.json), `E11 dave leaked sicCode: ${daveAcc.text}`);
-    for (const blocked of ["/api/v1/User", "/api/v1/user", "/api/v1/Role", "/api/v1/Settings"]) {
+    for (const blocked of ["/api/v1/User", "/api/v1/user", "/api/v1/User/u1", "/api/v1/ApiUser", "/api/v1/Role", "/api/v1/Settings"]) {
       const br = await fetch(`http://127.0.0.1:${PROXY_PORT}${blocked}`);
       assert(br.status === 403, `E11 blocked path ${blocked} expected 403, got ${br.status}`);
     }

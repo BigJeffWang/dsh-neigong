@@ -219,16 +219,34 @@ type legacyProxy struct {
 }
 
 type cachedEntry struct {
-	login   string
-	secret  string
-	active  bool
-	expires time.Time
+	login    string
+	secret   string
+	active   bool
+	notFound bool
+	expires  time.Time
+}
+
+func (p *legacyProxy) cacheSet(key string, entry cachedEntry) {
+	if p.cfg.CacheTTL <= 0 {
+		return
+	}
+	entry.expires = time.Now().Add(p.cfg.CacheTTL)
+	p.mu.Lock()
+	p.cache[key] = entry
+	p.mu.Unlock()
+}
+
+func isEspoCRMAPIUser(userType string) bool {
+	return strings.EqualFold(strings.TrimSpace(userType), "api")
 }
 
 func newLegacyProxy(cfg proxyConfig) *legacyProxy {
 	hc := &http.Client{Timeout: 15 * time.Second}
 	if cfg.JWKSURL == "" {
 		cfg.JWKSURL = strings.TrimRight(cfg.Issuer, "/") + "/.well-known/jwks.json"
+	}
+	if cfg.LookupMode == "espocrm" && cfg.ImpersonateHeader == "" {
+		cfg.ImpersonateHeader = "X-Api-Key"
 	}
 	if len(cfg.BlockedPaths) == 0 {
 		switch cfg.LookupMode {
@@ -244,14 +262,16 @@ func newLegacyProxy(cfg proxyConfig) *legacyProxy {
 			}
 		case "espocrm":
 			cfg.BlockedPaths = []string{
-				"/api/v1/user",
-				"/api/v1/role",
-				"/api/v1/team",
-				"/api/v1/admin",
-				"/api/v1/settings",
-				"/api/v1/authtoken",
-				"/api/v1/authlogrecord",
-				"/api/v1/actionhistoryrecord",
+				"/api/v1/user/",
+				"/api/v1/apiuser/",
+				"/api/v1/portaluser/",
+				"/api/v1/role/",
+				"/api/v1/team/",
+				"/api/v1/admin/",
+				"/api/v1/settings/",
+				"/api/v1/authtoken/",
+				"/api/v1/authlogrecord/",
+				"/api/v1/actionhistoryrecord/",
 			}
 		}
 	}
@@ -605,11 +625,19 @@ func (p *legacyProxy) lookupGiteaByEmail(ctx context.Context, email string) (str
 	return u.name(), nil
 }
 
-func (p *legacyProxy) espocrmUsers(ctx context.Context) ([]espocrmUserEntry, error) {
+func (p *legacyProxy) espocrmUsersWhere(ctx context.Context, attr, value string) ([]espocrmUserEntry, error) {
 	base := strings.TrimRight(p.cfg.Upstream.String(), "/")
 	var all []espocrmUserEntry
-	for offset := 0; offset < 2000; offset += 200 {
-		u := fmt.Sprintf("%s/api/v1/User?maxSize=200&offset=%d", base, offset)
+	for offset := 0; ; offset += 200 {
+		q := url.Values{}
+		q.Set("maxSize", "200")
+		q.Set("offset", fmt.Sprintf("%d", offset))
+		if attr != "" {
+			q.Set("where[0][type]", "equals")
+			q.Set("where[0][attribute]", attr)
+			q.Set("where[0][value]", value)
+		}
+		u := base + "/api/v1/User?" + q.Encode()
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 		if err != nil {
 			return nil, err
@@ -634,7 +662,7 @@ func (p *legacyProxy) espocrmUsers(ctx context.Context) ([]espocrmUserEntry, err
 			return nil, decErr
 		}
 		all = append(all, doc.List...)
-		if len(doc.List) < 200 {
+		if len(doc.List) < 200 || offset >= 10000 {
 			break
 		}
 	}
@@ -673,14 +701,14 @@ func (p *legacyProxy) espocrmDetail(ctx context.Context, found *espocrmUserEntry
 		return "", "", err
 	}
 	apiKey := strings.TrimSpace(detail.APIKey)
-	active := detail.IsActive && apiKey != ""
-	if p.cfg.CacheTTL > 0 {
-		p.mu.Lock()
-		p.cache[cacheKey] = cachedEntry{login: detail.UserName, secret: apiKey, active: active, expires: time.Now().Add(p.cfg.CacheTTL)}
-		p.mu.Unlock()
-	}
+	isAPI := strings.TrimSpace(detail.Type) == "" || isEspoCRMAPIUser(detail.Type)
+	active := detail.IsActive && isAPI && apiKey != ""
+	p.cacheSet(cacheKey, cachedEntry{login: detail.UserName, secret: apiKey, active: active})
 	if !detail.IsActive {
 		return "", "", fmt.Errorf("EspoCRM 账号 %q 已停用", detail.UserName)
+	}
+	if !isAPI {
+		return "", "", fmt.Errorf("EspoCRM 账号 %q 不是 API User（type=%s）", detail.UserName, detail.Type)
 	}
 	if apiKey == "" {
 		return "", "", fmt.Errorf("EspoCRM 账号 %q 未配置 apiKey", detail.UserName)
@@ -695,13 +723,13 @@ func (p *legacyProxy) verifyEspoCRMActive(ctx context.Context, username string) 
 		if ce, ok := p.cache[key]; ok && time.Now().Before(ce.expires) {
 			p.mu.Unlock()
 			if !ce.active || ce.secret == "" {
-				return "", "", fmt.Errorf("EspoCRM 账号 %q 已停用或未配置 apiKey", username)
+				return "", "", fmt.Errorf("EspoCRM 账号 %q 已停用、非 API User 或未配置 apiKey", username)
 			}
 			return ce.login, ce.secret, nil
 		}
 		p.mu.Unlock()
 	}
-	users, err := p.espocrmUsers(ctx)
+	users, err := p.espocrmUsersWhere(ctx, "userName", username)
 	if err != nil {
 		return "", "", err
 	}
@@ -713,6 +741,7 @@ func (p *legacyProxy) verifyEspoCRMActive(ctx context.Context, username string) 
 		}
 	}
 	if found == nil {
+		p.cacheSet(key, cachedEntry{active: false})
 		return "", "", fmt.Errorf("映射的 EspoCRM 账号 %q 不存在", username)
 	}
 	return p.espocrmDetail(ctx, found, key)
@@ -724,28 +753,37 @@ func (p *legacyProxy) lookupEspoCRMByEmail(ctx context.Context, email string) (s
 		p.mu.Lock()
 		if ce, ok := p.cache[key]; ok && time.Now().Before(ce.expires) {
 			p.mu.Unlock()
+			if ce.notFound {
+				return "", "", nil
+			}
 			if !ce.active || ce.secret == "" {
-				return "", "", fmt.Errorf("邮箱 %q 对应的 EspoCRM 账号已停用或未配置 apiKey", email)
+				return "", "", fmt.Errorf("邮箱 %q 对应的 EspoCRM API 账号不可用或存在多个匹配", email)
 			}
 			return ce.login, ce.secret, nil
 		}
 		p.mu.Unlock()
 	}
-	users, err := p.espocrmUsers(ctx)
+	users, err := p.espocrmUsersWhere(ctx, "emailAddress", email)
 	if err != nil {
 		return "", "", err
 	}
 	var matched []espocrmUserEntry
 	for _, u := range users {
-		if strings.EqualFold(strings.TrimSpace(u.EmailAddress), email) {
-			matched = append(matched, u)
+		if !strings.EqualFold(strings.TrimSpace(u.EmailAddress), email) {
+			continue
 		}
+		if strings.TrimSpace(u.Type) != "" && !isEspoCRMAPIUser(u.Type) {
+			continue
+		}
+		matched = append(matched, u)
 	}
 	if len(matched) == 0 {
+		p.cacheSet(key, cachedEntry{notFound: true})
 		return "", "", nil
 	}
 	if len(matched) > 1 {
-		return "", "", fmt.Errorf("邮箱 %q 在 EspoCRM 中匹配到多个账号，已拒绝访问", email)
+		p.cacheSet(key, cachedEntry{active: false})
+		return "", "", fmt.Errorf("邮箱 %q 在 EspoCRM 中匹配到多个 API 账号，已拒绝访问", email)
 	}
 	return p.espocrmDetail(ctx, &matched[0], key)
 }
