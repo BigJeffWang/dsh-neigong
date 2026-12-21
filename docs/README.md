@@ -14,7 +14,7 @@ DSH-NEIGONG/docs/
 ├── 06-插件与扩展开发                   # → platform/docs/ (plugins / plugin-authors / extension-protocol / capability-hub)
 ├── 07-部署、分发与运维                 # → platform/docs/ (distribution / pg-migration / feishu / im-channels)
 ├── 08-测试、压测与真机验收             # → testing/agent-desktop-qa.md · integrations/README.md · reports/
-├── 09-未来规划                         # → analysis/ROADMAP.md
+├── 09-未来规划                         # → 02-整体架构与生态矩阵.md · GitHub Issues
 └── 10-历史分析、调研与归档             # → analysis/ · plans/ · reports/ · research/
 ```
 
@@ -61,7 +61,8 @@ DSH-NEIGONG/docs/
 - [reports/2026-12-03_real-scenario-stress-test.md](./reports/2026-12-03_real-scenario-stress-test.md) — 高并发红队安全压测报告
 
 ### 09 · 未来规划
-- [analysis/ROADMAP.md](./analysis/ROADMAP.md) — 平台中长期演进路线图
+- [02-整体架构与生态矩阵.md](./02-整体架构与生态矩阵.md) — 平台与垂直行业开源矩阵演进方向
+- [GitHub Issues](https://github.com/neigong-ai/dsh-neigong/issues) · [GitHub Discussions](https://github.com/neigong-ai/dsh-neigong/discussions) — 需求讨论与问题反馈
 
 ### 10 · 历史分析、方案与调研归档
 - `docs/analysis/` — 架构分析与主动式 AI 调研

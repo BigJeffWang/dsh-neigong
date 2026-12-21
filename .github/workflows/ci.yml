@@ -46,8 +46,12 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm build
 
-      - name: Verify embedded client plugin snapshot
-        run: node connect-plugin/build.mjs --verify
+      - name: Verify and test connect-plugin
+        working-directory: platform/connect-plugin
+        run: |
+          node build.mjs --verify
+          npm ci --no-audit --no-fund
+          npm test
 
       - name: Embed web UI assets
         run: |
@@ -68,11 +72,100 @@ jobs:
           go test ./...
           CGO_ENABLED=0 go build -trimpath -o ../dist/dsh-neigong ./cmd/dsh-neigong
 
-      - name: Go vet & test extensions
+      - name: Test extensions
         run: |
-          (cd extensions/sdk-go && go vet ./... && go test ./...)
-          (cd extensions/official/ee-jwt-adapter && go vet ./... && go test ./...)
-          (cd extensions/examples/demo-extension && go vet ./... && go test ./...)
+          for dir in \
+            extensions/sdk-go \
+            extensions/official/ee-jwt-adapter \
+            extensions/examples/demo-extension \
+            extensions/official/legacy-http-proxy \
+            extensions/official/redmine-adapter; do
+            (cd "$dir" && go vet ./... && go test ./...) || exit 1
+          done
+          for dir in \
+            extensions/official/claude-code \
+            extensions/official/legacy-probe \
+            extensions/official/remote-ssh; do
+            (cd "$dir" && npm test) || exit 1
+          done
+
+  server-windows:
+    name: Server Windows build & test
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: platform
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Enable Corepack
+        env:
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+        run: corepack enable
+
+      - name: Build admin web UI
+        working-directory: platform/web
+        env:
+          COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+        run: |
+          pnpm install --frozen-lockfile
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          pnpm build
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify and test connect-plugin
+        working-directory: platform/connect-plugin
+        run: |
+          node build.mjs --verify
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm ci --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Embed web UI assets
+        run: |
+          Get-ChildItem server/internal/webui/build -Force | Where-Object { $_.Name -ne '.gitignore' } | Remove-Item -Recurse -Force
+          Copy-Item web/dist/* server/internal/webui/build/ -Recurse -Force
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: platform/server/go.mod
+          cache-dependency-path: platform/server/go.sum
+
+      - name: Go vet, test & build server
+        working-directory: platform/server
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          go vet ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go test ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go build -trimpath -o ../dist/dsh-neigong.exe ./cmd/dsh-neigong
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Test extensions
+        run: |
+          foreach ($dir in @('extensions/sdk-go', 'extensions/official/ee-jwt-adapter', 'extensions/examples/demo-extension', 'extensions/official/legacy-http-proxy', 'extensions/official/redmine-adapter')) {
+            Push-Location $dir
+            go vet ./...
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            go test ./...
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Pop-Location
+          }
+          foreach ($dir in @('extensions/official/claude-code', 'extensions/official/legacy-probe', 'extensions/official/remote-ssh')) {
+            Push-Location $dir
+            npm test
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            Pop-Location
+          }
 
   client:
     name: Client typecheck & docs
