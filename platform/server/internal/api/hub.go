@@ -129,7 +129,7 @@ type connInject struct {
 	QueryLock json.RawMessage `json:"query_lock,omitempty"`
 }
 
-// connSQL 是受控只读 SQL 连接（PostgreSQL）的配置；数据库 DSN 凭据通过 secret 加密存储。
+// connSQL 是受控只读 SQL 连接（PostgreSQL / MySQL）的配置；数据库 DSN 凭据通过 secret 加密存储。
 type connSQL struct {
 	Dialect        string   `json:"dialect,omitempty"`
 	Schema         string   `json:"schema,omitempty"`
@@ -633,8 +633,8 @@ func validateSQLSpec(sp *assetSpec) string {
 	if sp.SQL.Dialect == sqlconn.DialectPostgres && sp.SQL.Schema == "" {
 		sp.SQL.Schema = "public"
 	}
-	if sp.SQL.Schema != "" && !sqlconn.ValidateIdentifier(sp.SQL.Schema) {
-		return "Schema 名称不合法，只能包含字母、数字和下划线"
+	if sp.SQL.Schema != "" && !sqlconn.ValidateSchemaIdentifier(sp.SQL.Dialect, sp.SQL.Schema) {
+		return "Schema / 数据库名不合法"
 	}
 	if len(sp.SQL.AllowedTables) > 100 {
 		return "允许查询的表名最多 100 个"

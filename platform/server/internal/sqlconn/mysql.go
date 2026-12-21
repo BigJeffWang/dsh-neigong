@@ -3,15 +3,30 @@ package sqlconn
 import (
 	"context"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/go-sql-driver/mysql"
 )
+
+func NormalizeMySQLDSNForTest(raw string, timeoutSec int) (*mysql.Config, error) {
+	return normalizeMySQLDSN(raw, timeoutSec)
+}
+
+func ExtractMySQLDBName(raw string) string {
+	cfg, err := normalizeMySQLDSN(raw, DefaultTimeoutSec)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(cfg.DBName)
+}
 
 func normalizeMySQLDSN(raw string, timeoutSec int) (*mysql.Config, error) {
 	trimmed := strings.TrimSpace(raw)
@@ -25,21 +40,22 @@ func normalizeMySQLDSN(raw string, timeoutSec int) (*mysql.Config, error) {
 		if err != nil {
 			return nil, errors.New("MySQL DSN 格式不合法")
 		}
-		host := u.Host
+		host := u.Hostname()
 		if host == "" {
 			return nil, errors.New("MySQL DSN 缺少主机地址")
 		}
-		if !strings.Contains(host, ":") {
-			host += ":3306"
+		port := u.Port()
+		if port == "" {
+			port = "3306"
 		}
 		cfg = mysql.NewConfig()
 		cfg.Net = "tcp"
-		cfg.Addr = host
+		cfg.Addr = net.JoinHostPort(host, port)
 		if u.User != nil {
 			cfg.User = u.User.Username()
 			cfg.Passwd, _ = u.User.Password()
 		}
-		cfg.DBName = strings.TrimPrefix(u.Path, "/")
+		cfg.DBName = strings.Trim(u.Path, "/")
 		q := u.Query()
 		if tlsVal := strings.TrimSpace(q.Get("tls")); tlsVal != "" {
 			cfg.TLSConfig = tlsVal
@@ -53,20 +69,22 @@ func normalizeMySQLDSN(raw string, timeoutSec int) (*mysql.Config, error) {
 				cfg.TLSConfig = "true"
 			case "prefer", "preferred":
 				cfg.TLSConfig = "preferred"
+			default:
+				return nil, fmt.Errorf("不支持的 MySQL sslmode 值：%q", sslMode)
 			}
 		}
-		params := map[string]string{}
-		for k, vals := range q {
-			lk := strings.ToLower(k)
-			if lk == "tls" || lk == "sslmode" || lk == "multistatements" || lk == "allowallfiles" || lk == "parsetime" {
-				continue
-			}
-			if len(vals) > 0 && vals[0] != "" {
-				params[k] = vals[0]
-			}
+		if collation := strings.TrimSpace(q.Get("collation")); collation != "" {
+			cfg.Collation = collation
 		}
-		if len(params) > 0 {
-			cfg.Params = params
+		if locVal := strings.TrimSpace(q.Get("loc")); locVal != "" {
+			loc, lerr := time.LoadLocation(locVal)
+			if lerr != nil {
+				return nil, fmt.Errorf("不支持的 MySQL loc 时区：%q", locVal)
+			}
+			cfg.Loc = loc
+		}
+		if pubKey := strings.TrimSpace(q.Get("serverPubKey")); pubKey != "" {
+			cfg.ServerPubKey = pubKey
 		}
 	} else {
 		var err error
@@ -77,8 +95,13 @@ func normalizeMySQLDSN(raw string, timeoutSec int) (*mysql.Config, error) {
 	}
 
 	timeout := time.Duration(timeoutSec) * time.Second
+	cfg.Params = nil
 	cfg.MultiStatements = false
 	cfg.AllowAllFiles = false
+	cfg.InterpolateParams = false
+	cfg.RejectReadOnly = false
+	cfg.AllowCleartextPasswords = false
+	cfg.AllowOldPasswords = false
 	cfg.ParseTime = true
 	cfg.Timeout = timeout
 	cfg.ReadTimeout = timeout
@@ -86,18 +109,16 @@ func normalizeMySQLDSN(raw string, timeoutSec int) (*mysql.Config, error) {
 	return cfg, nil
 }
 
-func openMySQLConn(ctx context.Context, dsn string, schema string, timeoutSec int) (*sql.DB, *sql.Conn, *mysql.Config, error) {
-	mcfg, err := normalizeMySQLDSN(dsn, timeoutSec)
-	if err != nil {
-		return nil, nil, nil, err
-	}
+func openMySQLConn(ctx context.Context, mcfg *mysql.Config, schema string, timeoutSec int) (*sql.DB, *sql.Conn, error) {
+	connCfg := mcfg.Clone()
 	if s := strings.TrimSpace(schema); s != "" {
-		mcfg.DBName = s
+		connCfg.DBName = s
 	}
-	db, err := sql.Open("mysql", mcfg.FormatDSN())
+	connector, err := mysql.NewConnector(connCfg)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("打开 MySQL 只读连接失败：%w", err)
+		return nil, nil, fmt.Errorf("初始化 MySQL 只读连接失败：%w", err)
 	}
+	db := sql.OpenDB(connector)
 	db.SetMaxOpenConns(1)
 	db.SetMaxIdleConns(0)
 
@@ -106,9 +127,9 @@ func openMySQLConn(ctx context.Context, dsn string, schema string, timeoutSec in
 	conn, err := db.Conn(cCtx)
 	if err != nil {
 		_ = db.Close()
-		return nil, nil, nil, fmt.Errorf("连接 MySQL 只读数据库失败：%w", err)
+		return nil, nil, fmt.Errorf("连接 MySQL 只读数据库失败：%w", err)
 	}
-	return db, conn, mcfg, nil
+	return db, conn, nil
 }
 
 func applyMySQLSessionTimeout(ctx context.Context, conn *sql.Conn, timeoutSec int) {
@@ -134,14 +155,18 @@ func resolveMySQLSchema(ctx context.Context, conn *sql.Conn, cfgSchema string, d
 	if schema == "" {
 		return "", errors.New("MySQL 连接未指定数据库（请在 DSN 或 Schema 中填写库名）")
 	}
-	if !ValidateIdentifier(schema) {
+	if !ValidateSchemaIdentifier(DialectMySQL, schema) {
 		return "", fmt.Errorf("非法的 schema 名称：%q", schema)
 	}
 	return schema, nil
 }
 
 func introspectMySQLSchema(ctx context.Context, dsn string, cfg Config) (*SchemaInfo, error) {
-	db, conn, mcfg, err := openMySQLConn(ctx, dsn, cfg.Schema, cfg.TimeoutSec)
+	mcfg, err := normalizeMySQLDSN(dsn, cfg.TimeoutSec)
+	if err != nil {
+		return nil, err
+	}
+	db, conn, err := openMySQLConn(ctx, mcfg, cfg.Schema, cfg.TimeoutSec)
 	if err != nil {
 		return nil, err
 	}
@@ -221,6 +246,50 @@ func introspectMySQLSchema(ctx context.Context, dsn string, cfg Config) (*Schema
 	}, nil
 }
 
+func normalizeMySQLValue(v any, ct *sql.ColumnType) any {
+	dbType := ""
+	if ct != nil {
+		dbType = strings.ToUpper(ct.DatabaseTypeName())
+	}
+	switch x := v.(type) {
+	case nil:
+		return nil
+	case time.Time:
+		switch dbType {
+		case "DATE":
+			return x.Format("2006-01-02")
+		case "DATETIME":
+			return x.Format("2006-01-02 15:04:05")
+		default:
+			return x.UTC().Format(time.RFC3339)
+		}
+	case []byte:
+		switch dbType {
+		case "BINARY", "VARBINARY", "BLOB", "TINYBLOB", "MEDIUMBLOB", "LONGBLOB", "BIT", "GEOMETRY":
+			return "0x" + hex.EncodeToString(x)
+		case "TINYINT", "SMALLINT", "MEDIUMINT", "INT", "INTEGER", "BIGINT", "YEAR":
+			if n, err := strconv.ParseInt(string(x), 10, 64); err == nil {
+				return n
+			}
+			return string(x)
+		case "UNSIGNED TINYINT", "UNSIGNED SMALLINT", "UNSIGNED MEDIUMINT", "UNSIGNED INT", "UNSIGNED BIGINT":
+			if u, err := strconv.ParseUint(string(x), 10, 64); err == nil {
+				return u
+			}
+			return string(x)
+		case "FLOAT", "DOUBLE":
+			if f, err := strconv.ParseFloat(string(x), 64); err == nil {
+				return f
+			}
+			return string(x)
+		default:
+			return string(x)
+		}
+	default:
+		return x
+	}
+}
+
 func executeMySQLReadOnlyQuery(ctx context.Context, dsn string, cfg Config, rawQuery string) (*QueryResult, error) {
 	mcfg, err := normalizeMySQLDSN(dsn, cfg.TimeoutSec)
 	if err != nil {
@@ -230,12 +299,23 @@ func executeMySQLReadOnlyQuery(ctx context.Context, dsn string, cfg Config, rawQ
 	if validateCfg.Schema == "" && mcfg.DBName != "" {
 		validateCfg.Schema = mcfg.DBName
 	}
-	cleanQuery, err := ValidateQuery(rawQuery, validateCfg)
-	if err != nil {
-		return nil, err
+
+	var (
+		cleanQuery string
+		spans      []baseTableSpan
+	)
+	if validateCfg.Schema != "" {
+		cleanQuery, spans, err = validateAndExtractTables(rawQuery, validateCfg)
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		if _, err := ValidateReadOnlySQLForDialect(rawQuery, DialectMySQL); err != nil {
+			return nil, err
+		}
 	}
 
-	db, conn, _, err := openMySQLConn(ctx, dsn, cfg.Schema, cfg.TimeoutSec)
+	db, conn, err := openMySQLConn(ctx, mcfg, validateCfg.Schema, cfg.TimeoutSec)
 	if err != nil {
 		return nil, err
 	}
@@ -247,13 +327,14 @@ func executeMySQLReadOnlyQuery(ctx context.Context, dsn string, cfg Config, rawQ
 	qCtx, cancel := context.WithTimeout(ctx, time.Duration(cfg.TimeoutSec)*time.Second)
 	defer cancel()
 
-	if cfg.Schema == "" && mcfg.DBName == "" && len(cfg.AllowedTables) > 0 {
+	if validateCfg.Schema == "" {
 		schema, serr := resolveMySQLSchema(qCtx, conn, cfg.Schema, mcfg.DBName)
 		if serr != nil {
 			return nil, serr
 		}
 		validateCfg.Schema = schema
-		if cleanQuery, err = ValidateQuery(rawQuery, validateCfg); err != nil {
+		cleanQuery, spans, err = validateAndExtractTables(rawQuery, validateCfg)
+		if err != nil {
 			return nil, err
 		}
 	}
@@ -266,11 +347,14 @@ func executeMySQLReadOnlyQuery(ctx context.Context, dsn string, cfg Config, rawQ
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	wrapped := fmt.Sprintf("SELECT * FROM (%s) AS _ng_sub LIMIT %d", cleanQuery, cfg.MaxRows+1)
+	rewritten, scopeCount := rewriteQueryWithRowScope(cleanQuery, spans, DialectMySQL, cfg.RowScopeColumn)
+	wrapped := fmt.Sprintf("SELECT * FROM (%s) AS _ng_sub LIMIT %d", rewritten, cfg.MaxRows+1)
 	var args []any
-	if cfg.RowScopeColumn != "" {
-		wrapped = fmt.Sprintf("SELECT * FROM (%s) AS _ng_sub WHERE CAST(_ng_sub.`%s` AS CHAR) = ? LIMIT %d", cleanQuery, cfg.RowScopeColumn, cfg.MaxRows+1)
-		args = []any{cfg.RowScopeValue}
+	if scopeCount > 0 {
+		args = make([]any, scopeCount)
+		for i := range args {
+			args[i] = cfg.RowScopeValue
+		}
 	}
 
 	start := time.Now()
@@ -284,6 +368,7 @@ func executeMySQLReadOnlyQuery(ctx context.Context, dsn string, cfg Config, rawQ
 	if err != nil {
 		return nil, err
 	}
+	colTypes, _ := rows.ColumnTypes()
 
 	outRows := make([]map[string]any, 0)
 	truncated := false
@@ -302,7 +387,11 @@ func executeMySQLReadOnlyQuery(ctx context.Context, dsn string, cfg Config, rawQ
 		}
 		rec := make(map[string]any, len(cols))
 		for i, col := range cols {
-			rec[col] = normalizeSQLValue(rawVals[i])
+			var ct *sql.ColumnType
+			if i < len(colTypes) {
+				ct = colTypes[i]
+			}
+			rec[col] = normalizeMySQLValue(rawVals[i], ct)
 		}
 		outRows = append(outRows, rec)
 	}

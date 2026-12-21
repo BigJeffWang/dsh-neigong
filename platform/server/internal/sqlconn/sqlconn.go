@@ -7,10 +7,8 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-	"time"
 	"unicode"
-
-	"github.com/jackc/pgx/v5"
+	"unicode/utf8"
 )
 
 const (
@@ -23,72 +21,91 @@ const (
 	DialectMySQL    = "mysql"
 )
 
-var identRe = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]{0,62}$`)
+var (
+	identRe       = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]{0,63}$`)
+	mysqlSchemaRe = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,63}$`)
+)
 
 var forbiddenSQLKeywords = map[string]bool{
-	"INSERT":              true,
-	"UPDATE":              true,
-	"DELETE":              true,
-	"MERGE":               true,
-	"REPLACE":             true,
-	"DROP":                true,
-	"ALTER":               true,
-	"TRUNCATE":            true,
-	"CREATE":              true,
-	"RENAME":              true,
-	"GRANT":               true,
-	"REVOKE":              true,
-	"COPY":                true,
-	"LOAD":                true,
-	"OUTFILE":             true,
-	"DUMPFILE":            true,
-	"HANDLER":             true,
-	"EXECUTE":             true,
-	"EXEC":                true,
-	"PREPARE":             true,
-	"DEALLOCATE":          true,
-	"CALL":                true,
-	"DO":                  true,
-	"SET":                 true,
-	"RESET":               true,
-	"LOCK":                true,
-	"UNLOCK":              true,
-	"VACUUM":              true,
-	"ANALYZE":             true,
-	"OPTIMIZE":            true,
-	"REPAIR":              true,
-	"CHECK":               true,
-	"CHECKSUM":            true,
-	"CLUSTER":             true,
-	"REINDEX":             true,
-	"FLUSH":               true,
-	"PURGE":               true,
-	"KILL":                true,
-	"SHUTDOWN":            true,
-	"INSTALL":             true,
-	"UNINSTALL":           true,
-	"COMMENT":             true,
-	"INTO":                true,
-	"FOR":                 true,
-	"PG_SLEEP":            true,
-	"PG_READ_FILE":        true,
-	"PG_READ_BINARY_FILE": true,
-	"PG_LS_DIR":           true,
-	"PG_STAT_FILE":        true,
-	"LO_IMPORT":           true,
-	"LO_EXPORT":           true,
-	"DBLINK":              true,
-	"DBLINK_EXEC":         true,
-	"SLEEP":               true,
-	"BENCHMARK":           true,
-	"LOAD_FILE":           true,
-	"GET_LOCK":            true,
-	"RELEASE_LOCK":        true,
-	"RELEASE_ALL_LOCKS":   true,
-	"IS_FREE_LOCK":        true,
-	"IS_USED_LOCK":        true,
-	"SYS_EXEC":            true,
-	"SYS_EVAL":            true,
+	"INSERT":                     true,
+	"UPDATE":                     true,
+	"DELETE":                     true,
+	"MERGE":                      true,
+	"DROP":                       true,
+	"ALTER":                      true,
+	"TRUNCATE":                   true,
+	"CREATE":                     true,
+	"RENAME":                     true,
+	"GRANT":                      true,
+	"REVOKE":                     true,
+	"COPY":                       true,
+	"LOAD":                       true,
+	"OUTFILE":                    true,
+	"DUMPFILE":                   true,
+	"HANDLER":                    true,
+	"TABLE":                      true,
+	"EXECUTE":                    true,
+	"EXEC":                       true,
+	"PREPARE":                    true,
+	"DEALLOCATE":                 true,
+	"CALL":                       true,
+	"DO":                         true,
+	"SET":                        true,
+	"RESET":                      true,
+	"LOCK":                       true,
+	"UNLOCK":                     true,
+	"VACUUM":                     true,
+	"ANALYZE":                    true,
+	"OPTIMIZE":                   true,
+	"REPAIR":                     true,
+	"CHECK":                      true,
+	"CHECKSUM":                   true,
+	"CLUSTER":                    true,
+	"REINDEX":                    true,
+	"FLUSH":                      true,
+	"PURGE":                      true,
+	"KILL":                       true,
+	"SHUTDOWN":                   true,
+	"INSTALL":                    true,
+	"UNINSTALL":                  true,
+	"COMMENT":                    true,
+	"INTO":                       true,
+	"PG_SLEEP":                   true,
+	"PG_SLEEP_FOR":               true,
+	"PG_SLEEP_UNTIL":             true,
+	"PG_READ_FILE":               true,
+	"PG_READ_BINARY_FILE":        true,
+	"PG_LS_DIR":                  true,
+	"PG_STAT_FILE":               true,
+	"LO_IMPORT":                  true,
+	"LO_EXPORT":                  true,
+	"LO_GET":                     true,
+	"LO_FROM_BYTEA":              true,
+	"LO_PUT":                     true,
+	"DBLINK":                     true,
+	"DBLINK_EXEC":                true,
+	"QUERY_TO_XML":               true,
+	"TABLE_TO_XML":               true,
+	"QUERY_TO_XML_AND_XMLSCHEMA": true,
+	"TABLE_TO_XML_AND_XMLSCHEMA": true,
+	"DATABASE_TO_XML":            true,
+	"SCHEMA_TO_XML":              true,
+	"CURSOR_TO_XML":              true,
+	"SET_CONFIG":                 true,
+	"PG_TERMINATE_BACKEND":       true,
+	"PG_CANCEL_BACKEND":          true,
+	"PG_RELOAD_CONF":             true,
+	"PG_ROTATE_LOGFILE":          true,
+	"SLEEP":                      true,
+	"BENCHMARK":                  true,
+	"LOAD_FILE":                  true,
+	"GET_LOCK":                   true,
+	"RELEASE_LOCK":               true,
+	"RELEASE_ALL_LOCKS":          true,
+	"IS_FREE_LOCK":               true,
+	"IS_USED_LOCK":               true,
+	"SYS_EXEC":                   true,
+	"SYS_EVAL":                   true,
 }
 
 var fromClauseFuncNames = map[string]bool{
@@ -98,19 +115,23 @@ var fromClauseFuncNames = map[string]bool{
 	"OVERLAY":   true,
 }
 
-var sqlClauseStopWords = map[string]bool{
+var forClauseFuncNames = map[string]bool{
+	"SUBSTRING": true,
+	"OVERLAY":   true,
+}
+
+var joinModifierWords = map[string]bool{
+	"INNER":   true,
+	"LEFT":    true,
+	"RIGHT":   true,
+	"FULL":    true,
+	"CROSS":   true,
+	"NATURAL": true,
+	"OUTER":   true,
+}
+
+var outerClauseStopWords = map[string]bool{
 	"WHERE":     true,
-	"JOIN":      true,
-	"INNER":     true,
-	"LEFT":      true,
-	"RIGHT":     true,
-	"FULL":      true,
-	"CROSS":     true,
-	"NATURAL":   true,
-	"OUTER":         true,
-	"STRAIGHT_JOIN": true,
-	"ON":            true,
-	"USING":     true,
 	"GROUP":     true,
 	"HAVING":    true,
 	"ORDER":     true,
@@ -121,16 +142,44 @@ var sqlClauseStopWords = map[string]bool{
 	"EXCEPT":    true,
 	"WINDOW":    true,
 	"FETCH":     true,
-	"INTO":      true,
-	"VALUES":    true,
 	"FOR":       true,
-	"AS":        true,
-	"FROM":      true,
-	"SELECT":    true,
-	"WITH":      true,
-	"USE":       true,
-	"FORCE":     true,
-	"IGNORE":    true,
+}
+
+var aliasStopWords = map[string]bool{
+	"WHERE":         true,
+	"JOIN":          true,
+	"INNER":         true,
+	"LEFT":          true,
+	"RIGHT":         true,
+	"FULL":          true,
+	"CROSS":         true,
+	"NATURAL":       true,
+	"OUTER":         true,
+	"STRAIGHT_JOIN": true,
+	"ON":            true,
+	"USING":         true,
+	"GROUP":         true,
+	"HAVING":        true,
+	"ORDER":         true,
+	"LIMIT":         true,
+	"OFFSET":        true,
+	"UNION":         true,
+	"INTERSECT":     true,
+	"EXCEPT":        true,
+	"WINDOW":        true,
+	"FETCH":         true,
+	"INTO":          true,
+	"VALUES":        true,
+	"FOR":           true,
+	"AS":            true,
+	"FROM":          true,
+	"SELECT":        true,
+	"WITH":          true,
+	"USE":           true,
+	"FORCE":         true,
+	"IGNORE":        true,
+	"PARTITION":     true,
+	"TABLESAMPLE":   true,
 }
 
 type Config struct {
@@ -187,9 +236,40 @@ type sqlToken struct {
 	kind  tokenKind
 	raw   string
 	upper string
+	start int
+	end   int
+}
+
+type baseTableSpan struct {
+	start      int
+	end        int
+	tableExpr  string
+	aliasSQL   string
+	colListSQL string
+}
+
+type tableValidator struct {
+	cleaned       string
+	dialect       string
+	targetSchema  string
+	allowedExact  map[string]bool
+	hasAllowList  bool
+	enforceTables bool
+	spans         []baseTableSpan
 }
 
 func ValidateIdentifier(s string) bool {
+	return identRe.MatchString(s)
+}
+
+func ValidateSchemaIdentifier(dialect string, s string) bool {
+	d, err := NormalizeDialect(dialect)
+	if err != nil {
+		return false
+	}
+	if d == DialectMySQL {
+		return mysqlSchemaRe.MatchString(s)
+	}
 	return identRe.MatchString(s)
 }
 
@@ -214,7 +294,7 @@ func normalizeConfig(cfg Config) (Config, error) {
 	if cfg.Dialect == DialectPostgres && cfg.Schema == "" {
 		cfg.Schema = "public"
 	}
-	if cfg.Schema != "" && !ValidateIdentifier(cfg.Schema) {
+	if cfg.Schema != "" && !ValidateSchemaIdentifier(cfg.Dialect, cfg.Schema) {
 		return cfg, fmt.Errorf("非法的 schema 名称：%q", cfg.Schema)
 	}
 	cleanedTables := make([]string, 0, len(cfg.AllowedTables))
@@ -266,16 +346,34 @@ func ValidateQuery(query string, rawCfg Config) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	cleaned, _, err := validateAndExtractTables(query, cfg)
+	return cleaned, err
+}
+
+func validateAndExtractTables(query string, cfg Config) (string, []baseTableSpan, error) {
 	cleaned, tokens, err := scanReadOnlySQL(query, cfg.Dialect)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
-	if len(cfg.AllowedTables) > 0 {
-		if err := validateAllowedTables(tokens, cfg.Schema, cfg.AllowedTables); err != nil {
-			return "", err
-		}
+	if len(cfg.AllowedTables) == 0 && cfg.Schema == "" && cfg.RowScopeColumn == "" {
+		return cleaned, nil, nil
 	}
-	return cleaned, nil
+	allowedExact := make(map[string]bool, len(cfg.AllowedTables))
+	for _, t := range cfg.AllowedTables {
+		allowedExact[t] = true
+	}
+	v := &tableValidator{
+		cleaned:       cleaned,
+		dialect:       cfg.Dialect,
+		targetSchema:  cfg.Schema,
+		allowedExact:  allowedExact,
+		hasAllowList:  len(cfg.AllowedTables) > 0,
+		enforceTables: len(cfg.AllowedTables) > 0 || cfg.RowScopeColumn != "",
+	}
+	if err := v.validateSlice(tokens, map[string]bool{}, false); err != nil {
+		return "", nil, err
+	}
+	return cleaned, v.spans, nil
 }
 
 func scanReadOnlySQL(query string, dialect string) (string, []sqlToken, error) {
@@ -284,6 +382,9 @@ func scanReadOnlySQL(query string, dialect string) (string, []sqlToken, error) {
 	}
 	if len(query) > 32<<10 {
 		return "", nil, errors.New("SQL 查询语句过长（上限 32 KB）")
+	}
+	if strings.IndexByte(query, 0) >= 0 {
+		return "", nil, errors.New("SQL 包含非法空字节")
 	}
 
 	var (
@@ -296,16 +397,16 @@ func scanReadOnlySQL(query string, dialect string) (string, []sqlToken, error) {
 	n := len(query)
 	for i := 0; i < n; i++ {
 		ch := query[i]
-		if ch == '\x00' {
-			return "", nil, errors.New("SQL 包含非法空字节")
-		}
 
 		if ch == '-' && i+1 < n && query[i+1] == '-' {
-			for i < n && query[i] != '\n' {
-				i++
+			isLineComment := dialect != DialectMySQL || i+2 == n || query[i+2] <= ' '
+			if isLineComment {
+				for i < n && query[i] != '\n' {
+					i++
+				}
+				cleaned.WriteByte(' ')
+				continue
 			}
-			cleaned.WriteByte(' ')
-			continue
 		}
 
 		if dialect == DialectMySQL && ch == '#' {
@@ -319,6 +420,9 @@ func scanReadOnlySQL(query string, dialect string) (string, []sqlToken, error) {
 		if ch == '/' && i+1 < n && query[i+1] == '*' {
 			if i+2 < n && query[i+2] == '!' {
 				return "", nil, errors.New("出于安全隔离策略，只读 SQL 不允许使用可执行条件注释 /*!")
+			}
+			if i+3 < n && (query[i+2] == 'M' || query[i+2] == 'm') && query[i+3] == '!' {
+				return "", nil, errors.New("出于安全隔离策略，只读 SQL 不允许使用可执行条件注释 /*M!")
 			}
 			closed := false
 			for i += 2; i+1 < n; i++ {
@@ -335,7 +439,7 @@ func scanReadOnlySQL(query string, dialect string) (string, []sqlToken, error) {
 			continue
 		}
 
-		if unicode.IsSpace(rune(ch)) {
+		if ch < utf8.RuneSelf && unicode.IsSpace(rune(ch)) {
 			cleaned.WriteByte(ch)
 			continue
 		}
@@ -352,21 +456,18 @@ func scanReadOnlySQL(query string, dialect string) (string, []sqlToken, error) {
 		}
 
 		if ch == '\'' {
+			if dialect == DialectPostgres && hasEscapedStringPrefix(tokens, cleaned.Len()) {
+				return "", nil, errors.New("出于安全隔离策略，PostgreSQL 只读 SQL 不允许使用 E'...' 或 U&'...' 转义字符串")
+			}
+			start := cleaned.Len()
 			cleaned.WriteByte(ch)
 			closed := false
 			for i++; i < n; i++ {
 				c := query[i]
-				if c == '\x00' {
-					return "", nil, errors.New("SQL 包含非法空字节")
+				if dialect == DialectMySQL && c == '\\' {
+					return "", nil, errors.New("出于安全隔离策略，MySQL 只读 SQL 字符串不允许使用反斜杠转义，请改用双写单引号 ''")
 				}
 				cleaned.WriteByte(c)
-				if dialect == DialectMySQL && c == '\\' {
-					if i+1 < n {
-						i++
-						cleaned.WriteByte(query[i])
-					}
-					continue
-				}
 				if c == '\'' {
 					if i+1 < n && query[i+1] == '\'' {
 						i++
@@ -380,19 +481,23 @@ func scanReadOnlySQL(query string, dialect string) (string, []sqlToken, error) {
 			if !closed {
 				return "", nil, errors.New("SQL 引号未闭合")
 			}
-			tokens = append(tokens, sqlToken{kind: tokString})
+			tokens = append(tokens, sqlToken{kind: tokString, start: start, end: cleaned.Len()})
 			continue
 		}
 
 		if ch == '"' || ch == '`' {
+			if ch == '"' && dialect == DialectPostgres && hasUnicodePrefix(tokens) {
+				return "", nil, errors.New("出于安全隔离策略，PostgreSQL 只读 SQL 不允许使用 U& Unicode 转义标识符")
+			}
 			quote := ch
+			start := cleaned.Len()
 			cleaned.WriteByte(ch)
 			var buf strings.Builder
 			closed := false
 			for i++; i < n; i++ {
 				c := query[i]
-				if c == '\x00' {
-					return "", nil, errors.New("SQL 包含非法空字节")
+				if quote == '"' && dialect == DialectMySQL && c == '\\' {
+					return "", nil, errors.New("出于安全隔离策略，MySQL 只读 SQL 双引号内不允许使用反斜杠转义")
 				}
 				cleaned.WriteByte(c)
 				if c == quote {
@@ -411,7 +516,7 @@ func scanReadOnlySQL(query string, dialect string) (string, []sqlToken, error) {
 				return "", nil, errors.New("SQL 引号未闭合")
 			}
 			raw := buf.String()
-			tokens = append(tokens, sqlToken{kind: tokQuotedIdent, raw: raw, upper: strings.ToUpper(raw)})
+			tokens = append(tokens, sqlToken{kind: tokQuotedIdent, raw: raw, upper: strings.ToUpper(raw), start: start, end: cleaned.Len()})
 			continue
 		}
 
@@ -423,34 +528,54 @@ func scanReadOnlySQL(query string, dialect string) (string, []sqlToken, error) {
 			continue
 		}
 
-		cleaned.WriteByte(ch)
+		start := cleaned.Len()
 		switch ch {
 		case '(':
-			tokens = append(tokens, sqlToken{kind: tokLParen, raw: "("})
+			cleaned.WriteByte(ch)
+			tokens = append(tokens, sqlToken{kind: tokLParen, raw: "(", start: start, end: cleaned.Len()})
 		case ')':
-			tokens = append(tokens, sqlToken{kind: tokRParen, raw: ")"})
+			cleaned.WriteByte(ch)
+			tokens = append(tokens, sqlToken{kind: tokRParen, raw: ")", start: start, end: cleaned.Len()})
 		case ',':
-			tokens = append(tokens, sqlToken{kind: tokComma, raw: ","})
+			cleaned.WriteByte(ch)
+			tokens = append(tokens, sqlToken{kind: tokComma, raw: ",", start: start, end: cleaned.Len()})
 		case '.':
-			tokens = append(tokens, sqlToken{kind: tokDot, raw: "."})
+			cleaned.WriteByte(ch)
+			tokens = append(tokens, sqlToken{kind: tokDot, raw: ".", start: start, end: cleaned.Len()})
 		default:
-			if isIdentStart(ch) {
-				start := i
-				for i+1 < n && isIdentPart(query[i+1]) {
-					i++
-					cleaned.WriteByte(query[i])
+			r, size := utf8.DecodeRuneInString(query[i:])
+			if unicode.IsSpace(r) {
+				cleaned.WriteString(query[i : i+size])
+				i += size - 1
+				continue
+			}
+			if isIdentRuneStart(r) {
+				wordStart := i
+				cleaned.WriteString(query[i : i+size])
+				i += size
+				for i < n {
+					nr, ns := utf8.DecodeRuneInString(query[i:])
+					if !isIdentRunePart(nr) {
+						break
+					}
+					cleaned.WriteString(query[i : i+ns])
+					i += ns
 				}
-				raw := query[start : i+1]
-				tokens = append(tokens, sqlToken{kind: tokWord, raw: raw, upper: strings.ToUpper(raw)})
+				raw := query[wordStart:i]
+				i--
+				tokens = append(tokens, sqlToken{kind: tokWord, raw: raw, upper: strings.ToUpper(raw), start: start, end: cleaned.Len()})
 			} else if ch >= '0' && ch <= '9' {
-				start := i
+				numStart := i
+				cleaned.WriteByte(ch)
 				for i+1 < n && query[i+1] >= '0' && query[i+1] <= '9' {
 					i++
 					cleaned.WriteByte(query[i])
 				}
-				tokens = append(tokens, sqlToken{kind: tokNumber, raw: query[start : i+1]})
+				tokens = append(tokens, sqlToken{kind: tokNumber, raw: query[numStart : i+1], start: start, end: cleaned.Len()})
 			} else {
-				tokens = append(tokens, sqlToken{kind: tokOther, raw: string(ch)})
+				cleaned.WriteString(query[i : i+size])
+				tokens = append(tokens, sqlToken{kind: tokOther, raw: query[i : i+size], start: start, end: cleaned.Len()})
+				i += size - 1
 			}
 		}
 	}
@@ -464,31 +589,91 @@ func scanReadOnlySQL(query string, dialect string) (string, []sqlToken, error) {
 	if tokens[0].kind != tokWord || (tokens[0].upper != "SELECT" && tokens[0].upper != "WITH") {
 		return "", nil, fmt.Errorf("只读 SQL 仅允许 SELECT / WITH 查询（不允许 %s）", tokens[0].raw)
 	}
+	if err := checkForbiddenTokens(tokens); err != nil {
+		return "", nil, err
+	}
+
+	rawCleaned := cleaned.String()
+	trimmed := strings.TrimSpace(rawCleaned)
+	leadTrim := len(rawCleaned) - len(strings.TrimLeftFunc(rawCleaned, unicode.IsSpace))
+	if leadTrim > 0 {
+		for i := range tokens {
+			tokens[i].start -= leadTrim
+			tokens[i].end -= leadTrim
+		}
+	}
+	return trimmed, tokens, nil
+}
+
+func hasEscapedStringPrefix(tokens []sqlToken, curCleanedPos int) bool {
+	if len(tokens) > 0 {
+		last := tokens[len(tokens)-1]
+		if last.kind == tokWord && last.upper == "E" && last.end == curCleanedPos {
+			return true
+		}
+	}
+	return hasUnicodePrefix(tokens)
+}
+
+func hasUnicodePrefix(tokens []sqlToken) bool {
+	if len(tokens) >= 2 {
+		t1, t2 := tokens[len(tokens)-2], tokens[len(tokens)-1]
+		if t1.kind == tokWord && t1.upper == "U" && t2.kind == tokOther && t2.raw == "&" {
+			return true
+		}
+	}
+	return false
+}
+
+func checkForbiddenTokens(tokens []sqlToken) error {
+	forParenStack := make([]bool, 0, 8)
 	for i, tok := range tokens {
-		if tok.kind == tokWord && forbiddenSQLKeywords[tok.upper] {
-			return "", nil, fmt.Errorf("只读 SQL 禁止使用关键字：%s", tok.upper)
+		if tok.kind == tokLParen {
+			inForFunc := i > 0 && tokens[i-1].kind == tokWord && forClauseFuncNames[tokens[i-1].upper]
+			forParenStack = append(forParenStack, inForFunc)
+			continue
+		}
+		if tok.kind == tokRParen {
+			if len(forParenStack) > 0 {
+				forParenStack = forParenStack[:len(forParenStack)-1]
+			}
+			continue
+		}
+		if tok.kind == tokWord {
+			if forbiddenSQLKeywords[tok.upper] {
+				return fmt.Errorf("只读 SQL 禁止使用关键字：%s", tok.upper)
+			}
+			if tok.upper == "REPLACE" {
+				if i+1 >= len(tokens) || tokens[i+1].kind != tokLParen {
+					return errors.New("只读 SQL 禁止使用关键字：REPLACE")
+				}
+			}
+			if tok.upper == "FOR" {
+				allowedFor := false
+				if len(forParenStack) > 0 && forParenStack[len(forParenStack)-1] {
+					allowedFor = true
+				} else if i >= 2 && tokens[i-1].kind == tokWord && (tokens[i-1].upper == "INDEX" || tokens[i-1].upper == "KEY") &&
+					tokens[i-2].kind == tokWord && (tokens[i-2].upper == "USE" || tokens[i-2].upper == "FORCE" || tokens[i-2].upper == "IGNORE") {
+					allowedFor = true
+				}
+				if !allowedFor {
+					return errors.New("只读 SQL 禁止使用关键字：FOR")
+				}
+			}
 		}
 		if tok.kind == tokQuotedIdent && forbiddenSQLKeywords[tok.upper] && i+1 < len(tokens) && tokens[i+1].kind == tokLParen {
-			return "", nil, fmt.Errorf("只读 SQL 禁止调用函数：%s", tok.upper)
+			return fmt.Errorf("只读 SQL 禁止调用函数：%s", tok.upper)
 		}
 	}
-	return strings.TrimSpace(cleaned.String()), tokens, nil
+	return nil
 }
 
-func isIdentStart(ch byte) bool {
-	return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_'
+func isIdentRuneStart(r rune) bool {
+	return r == '_' || unicode.IsLetter(r)
 }
 
-func isIdentPart(ch byte) bool {
-	return isIdentStart(ch) || (ch >= '0' && ch <= '9')
-}
-
-func validateAllowedTables(tokens []sqlToken, targetSchema string, allowedTables []string) error {
-	allowedSet := make(map[string]bool, len(allowedTables))
-	for _, t := range allowedTables {
-		allowedSet[strings.ToLower(strings.TrimSpace(t))] = true
-	}
-	return validateTokenSliceTables(tokens, strings.ToLower(strings.TrimSpace(targetSchema)), allowedSet, map[string]bool{})
+func isIdentRunePart(r rune) bool {
+	return isIdentRuneStart(r) || (r >= '0' && r <= '9')
 }
 
 func findMatchingParen(tokens []sqlToken, openIdx int) (int, error) {
@@ -518,120 +703,448 @@ func isTableIdentToken(tok sqlToken) bool {
 	return tok.kind == tokWord || tok.kind == tokQuotedIdent
 }
 
-func validateTokenSliceTables(tokens []sqlToken, targetSchema string, allowedSet map[string]bool, inheritedCTEs map[string]bool) error {
-	cteNames := cloneStringSet(inheritedCTEs)
-	parenStack := make([]bool, 0, 8) // true when inside EXTRACT/TRIM/SUBSTRING/OVERLAY parens
+func isDistinctFrom(tokens []sqlToken, fromIdx int) bool {
+	if fromIdx < 2 || tokens[fromIdx-1].kind != tokWord || tokens[fromIdx-1].upper != "DISTINCT" {
+		return false
+	}
+	if tokens[fromIdx-2].kind == tokWord && tokens[fromIdx-2].upper == "IS" {
+		return true
+	}
+	if fromIdx >= 3 && tokens[fromIdx-2].kind == tokWord && tokens[fromIdx-2].upper == "NOT" &&
+		tokens[fromIdx-3].kind == tokWord && tokens[fromIdx-3].upper == "IS" {
+		return true
+	}
+	return false
+}
 
-	parseTableRef := func(start int) (int, error) {
-		i := start
-		for i < len(tokens) && tokens[i].kind == tokWord && (tokens[i].upper == "ONLY" || tokens[i].upper == "LATERAL") {
-			i++
+func (v *tableValidator) checkSchemaAndTable(schemaTok *sqlToken, tableTok sqlToken, cteNames map[string]bool) (isCTE bool, err error) {
+	if schemaTok != nil {
+		if v.targetSchema == "" {
+			return false, fmt.Errorf("禁止访问未授权 Schema %q 中的表 %q", schemaTok.raw, tableTok.raw)
 		}
-		if i >= len(tokens) {
-			return i, errors.New("FROM/JOIN 缺少表名")
+		if !v.matchSchema(*schemaTok) {
+			return false, fmt.Errorf("禁止访问未授权 Schema %q 中的表 %q", schemaTok.raw, tableTok.raw)
 		}
-		if tokens[i].kind == tokLParen {
+		if v.hasAllowList && !v.matchAllowedTable(tableTok) {
+			return false, fmt.Errorf("表 %q 不在允许查询的白名单中", tableTok.raw)
+		}
+		return false, nil
+	}
+
+	cteKey := v.cteLookupKey(tableTok)
+	if cteNames[cteKey] {
+		return true, nil
+	}
+	if v.hasAllowList && !v.matchAllowedTable(tableTok) {
+		return false, fmt.Errorf("表 %q 不在允许查询的白名单中", tableTok.raw)
+	}
+	return false, nil
+}
+
+func (v *tableValidator) matchSchema(tok sqlToken) bool {
+	if v.dialect == DialectPostgres && tok.kind == tokWord {
+		return strings.ToLower(tok.raw) == v.targetSchema
+	}
+	return tok.raw == v.targetSchema
+}
+
+func (v *tableValidator) matchAllowedTable(tok sqlToken) bool {
+	if v.dialect == DialectPostgres && tok.kind == tokWord {
+		return v.allowedExact[strings.ToLower(tok.raw)]
+	}
+	return v.allowedExact[tok.raw]
+}
+
+func (v *tableValidator) cteLookupKey(tok sqlToken) string {
+	if v.dialect == DialectPostgres && tok.kind == tokQuotedIdent {
+		return tok.raw
+	}
+	return strings.ToLower(tok.raw)
+}
+
+func (v *tableValidator) defaultAliasSQL(tableTok sqlToken) string {
+	if tableTok.kind == tokQuotedIdent {
+		return v.cleaned[tableTok.start:tableTok.end]
+	}
+	if v.dialect == DialectMySQL {
+		return "`" + tableTok.raw + "`"
+	}
+	return tableTok.raw
+}
+
+func checkNoQueryTokens(tokens []sqlToken, ctxName string) error {
+	for _, tok := range tokens {
+		if tok.kind == tokWord && (tok.upper == "SELECT" || tok.upper == "WITH" || tok.upper == "FROM" || tok.upper == "JOIN" || tok.upper == "STRAIGHT_JOIN") {
+			return fmt.Errorf("%s 子句中不允许嵌套查询", ctxName)
+		}
+	}
+	return nil
+}
+
+func (v *tableValidator) parseFromList(tokens []sqlToken, startIdx int, cteNames map[string]bool) (int, error) {
+	i, err := v.parseTableItem(tokens, startIdx, cteNames)
+	if err != nil {
+		return i, err
+	}
+	for i < len(tokens) {
+		tok := tokens[i]
+		if tok.kind == tokWord && outerClauseStopWords[tok.upper] {
+			return i, nil
+		}
+		if tok.kind == tokComma {
+			i, err = v.parseTableItem(tokens, i+1, cteNames)
+			if err != nil {
+				return i, err
+			}
+			continue
+		}
+		if tok.kind == tokWord && (joinModifierWords[tok.upper] || tok.upper == "JOIN" || tok.upper == "STRAIGHT_JOIN") {
+			j := i
+			for j < len(tokens) && tokens[j].kind == tokWord && joinModifierWords[tokens[j].upper] {
+				j++
+			}
+			if j >= len(tokens) || tokens[j].kind != tokWord || (tokens[j].upper != "JOIN" && tokens[j].upper != "STRAIGHT_JOIN") {
+				return j, errors.New("JOIN 语法不完整")
+			}
+			i, err = v.parseTableItem(tokens, j+1, cteNames)
+			if err != nil {
+				return i, err
+			}
+			if i < len(tokens) && tokens[i].kind == tokWord && tokens[i].upper == "ON" {
+				i, err = v.consumeJoinOnExpr(tokens, i+1, cteNames)
+				if err != nil {
+					return i, err
+				}
+			} else if i < len(tokens) && tokens[i].kind == tokWord && tokens[i].upper == "USING" {
+				if i+1 >= len(tokens) || tokens[i+1].kind != tokLParen {
+					return i, errors.New("USING 缺少括号")
+				}
+				closeIdx, perr := findMatchingParen(tokens, i+1)
+				if perr != nil {
+					return i, perr
+				}
+				if err := checkNoQueryTokens(tokens[i+2:closeIdx], "USING"); err != nil {
+					return i, err
+				}
+				i = closeIdx + 1
+			}
+			continue
+		}
+		return i, fmt.Errorf("FROM 子句存在未识别语法：%q", tok.raw)
+	}
+	return i, nil
+}
+
+func (v *tableValidator) consumeJoinOnExpr(tokens []sqlToken, startIdx int, cteNames map[string]bool) (int, error) {
+	i := startIdx
+	for i < len(tokens) {
+		tok := tokens[i]
+		if tok.kind == tokComma {
+			return i, nil
+		}
+		if tok.kind == tokWord && (outerClauseStopWords[tok.upper] || joinModifierWords[tok.upper] || tok.upper == "JOIN" || tok.upper == "STRAIGHT_JOIN") {
+			return i, nil
+		}
+		if tok.kind == tokLParen {
 			closeIdx, err := findMatchingParen(tokens, i)
 			if err != nil {
 				return i, err
 			}
-			if err := validateTokenSliceTables(tokens[i+1:closeIdx], targetSchema, allowedSet, cteNames); err != nil {
+			ignoreFrom := i > startIdx && tokens[i-1].kind == tokWord && fromClauseFuncNames[tokens[i-1].upper]
+			if err := v.validateSlice(tokens[i+1:closeIdx], cloneStringSet(cteNames), ignoreFrom); err != nil {
 				return i, err
 			}
 			i = closeIdx + 1
-		} else {
-			if !isTableIdentToken(tokens[i]) {
-				return i, fmt.Errorf("无法解析表名：%q", tokens[i].raw)
-			}
-			p1 := tokens[i].raw
-			i++
-			var schemaPart, tablePart string
-			if i < len(tokens) && tokens[i].kind == tokDot {
-				i++
-				if i >= len(tokens) || !isTableIdentToken(tokens[i]) {
-					return i, fmt.Errorf("无法解析限定表名：%q", p1)
-				}
-				p2 := tokens[i].raw
-				i++
-				if i < len(tokens) && tokens[i].kind == tokDot {
-					return i, fmt.Errorf("白名单模式下禁止跨目录三段表名引用：%s.%s", p1, p2)
-				}
-				schemaPart = strings.ToLower(p1)
-				tablePart = strings.ToLower(p2)
-			} else {
-				tablePart = strings.ToLower(p1)
-			}
-			if i < len(tokens) && tokens[i].kind == tokLParen {
-				ref := tablePart
-				if schemaPart != "" {
-					ref = schemaPart + "." + tablePart
-				}
-				return i, fmt.Errorf("白名单模式下禁止调用表函数：%s", ref)
-			}
-			if schemaPart != "" {
-				if targetSchema == "" || schemaPart != targetSchema {
-					return i, fmt.Errorf("禁止访问未授权 Schema %q 中的表 %q", schemaPart, tablePart)
-				}
-				if !allowedSet[tablePart] {
-					return i, fmt.Errorf("表 %q 不在允许查询的白名单中", tablePart)
-				}
-			} else if !cteNames[tablePart] && !allowedSet[tablePart] {
-				return i, fmt.Errorf("表 %q 不在允许查询的白名单中", tablePart)
-			}
+			continue
 		}
-
-		// Skip optional alias: [AS] alias [(col1, col2)]
-		if i < len(tokens) && tokens[i].kind == tokWord && tokens[i].upper == "AS" {
-			i++
-			if i < len(tokens) && isTableIdentToken(tokens[i]) {
-				i++
-			}
-		} else if i < len(tokens) && isTableIdentToken(tokens[i]) {
-			if tokens[i].kind == tokQuotedIdent || !sqlClauseStopWords[tokens[i].upper] {
-				i++
-			}
-		}
-		if i < len(tokens) && tokens[i].kind == tokLParen {
-			if closeIdx, err := findMatchingParen(tokens, i); err == nil {
-				i = closeIdx + 1
-			}
-		}
-		// Skip optional MySQL index hints: USE/FORCE/IGNORE INDEX|KEY (...)
-		for i+2 < len(tokens) && tokens[i].kind == tokWord &&
-			(tokens[i].upper == "USE" || tokens[i].upper == "FORCE" || tokens[i].upper == "IGNORE") &&
-			tokens[i+1].kind == tokWord && (tokens[i+1].upper == "INDEX" || tokens[i+1].upper == "KEY") {
-			i += 2
-			if i < len(tokens) && tokens[i].kind == tokWord && (tokens[i].upper == "FOR") {
-				i++
-				if i < len(tokens) && tokens[i].kind == tokWord {
-					i++
-				}
-			}
-			if i < len(tokens) && tokens[i].kind == tokLParen {
-				if closeIdx, err := findMatchingParen(tokens, i); err == nil {
-					i = closeIdx + 1
-				}
-			}
-		}
-		return i, nil
+		i++
 	}
+	return i, nil
+}
+
+func (v *tableValidator) parseTableItem(tokens []sqlToken, startIdx int, cteNames map[string]bool) (int, error) {
+	i := startIdx
+	hasOnly := false
+	for i < len(tokens) && tokens[i].kind == tokWord && (tokens[i].upper == "LATERAL" || tokens[i].upper == "ONLY") {
+		if tokens[i].upper == "ONLY" {
+			hasOnly = true
+		}
+		i++
+	}
+	if i >= len(tokens) {
+		return i, errors.New("FROM/JOIN 缺少表名")
+	}
+
+	if tokens[i].kind == tokLParen {
+		closeIdx, err := findMatchingParen(tokens, i)
+		if err != nil {
+			return i, err
+		}
+		inner := tokens[i+1 : closeIdx]
+		if len(inner) == 0 {
+			return i, errors.New("FROM/JOIN 括号为空")
+		}
+		if !hasOnly && inner[0].kind == tokWord && (inner[0].upper == "SELECT" || inner[0].upper == "WITH") {
+			if err := v.validateSlice(inner, cloneStringSet(cteNames), false); err != nil {
+				return i, err
+			}
+			i = closeIdx + 1
+			i, _, _, err = v.consumeAliasAndCols(tokens, i)
+			return i, err
+		}
+		if hasOnly {
+			if len(inner) == 1 || (len(inner) == 3 && inner[1].kind == tokDot) {
+				var schemaTok *sqlToken
+				tableTok := inner[0]
+				if len(inner) == 3 {
+					s := inner[0]
+					schemaTok = &s
+					tableTok = inner[2]
+				}
+				if !isTableIdentToken(tableTok) || (schemaTok != nil && !isTableIdentToken(*schemaTok)) {
+					return i, errors.New("ONLY 括号内表名不合法")
+				}
+				isCTE, err := v.checkSchemaAndTable(schemaTok, tableTok, cteNames)
+				if err != nil {
+					return i, err
+				}
+				tableExprEnd := tokens[closeIdx].end
+				nextIdx, aliasSQL, colListSQL, err := v.consumeAliasAndCols(tokens, closeIdx+1)
+				if err != nil {
+					return nextIdx, err
+				}
+				if !isCTE {
+					if aliasSQL == "" {
+						aliasSQL = v.defaultAliasSQL(tableTok)
+					}
+					v.spans = append(v.spans, baseTableSpan{
+						start:      tokens[startIdx].start,
+						end:        tokens[nextIdx-1].end,
+						tableExpr:  v.cleaned[tokens[startIdx].start:tableExprEnd],
+						aliasSQL:   aliasSQL,
+						colListSQL: colListSQL,
+					})
+				}
+				return nextIdx, nil
+			}
+			return i, errors.New("ONLY 括号内仅允许单个表名")
+		}
+		endInner, err := v.parseFromList(inner, 0, cteNames)
+		if err != nil {
+			return i, err
+		}
+		if endInner != len(inner) {
+			return i, fmt.Errorf("括号表表达式存在未识别语法：%q", inner[endInner].raw)
+		}
+		i = closeIdx + 1
+		i, _, _, err = v.consumeAliasAndCols(tokens, i)
+		return i, err
+	}
+
+	if !isTableIdentToken(tokens[i]) {
+		return i, fmt.Errorf("无法解析表名：%q", tokens[i].raw)
+	}
+	tableStartIdx := startIdx
+	firstTok := tokens[i]
+	i++
+	var schemaTok *sqlToken
+	tableTok := firstTok
+	if i < len(tokens) && tokens[i].kind == tokDot {
+		i++
+		if i >= len(tokens) || !isTableIdentToken(tokens[i]) {
+			return i, fmt.Errorf("无法解析限定表名：%q", firstTok.raw)
+		}
+		s := firstTok
+		schemaTok = &s
+		tableTok = tokens[i]
+		i++
+		if i < len(tokens) && tokens[i].kind == tokDot {
+			return i, fmt.Errorf("白名单模式下禁止跨目录三段表名引用：%s.%s", firstTok.raw, tableTok.raw)
+		}
+	}
+	if i < len(tokens) && tokens[i].kind == tokLParen {
+		if v.enforceTables {
+			ref := tableTok.raw
+			if schemaTok != nil {
+				ref = schemaTok.raw + "." + tableTok.raw
+			}
+			return i, fmt.Errorf("白名单或行级隔离模式下禁止调用表函数：%s", ref)
+		}
+		closeIdx, err := findMatchingParen(tokens, i)
+		if err != nil {
+			return i, err
+		}
+		if err := v.validateSlice(tokens[i+1:closeIdx], cloneStringSet(cteNames), false); err != nil {
+			return i, err
+		}
+		i = closeIdx + 1
+		i, _, _, err = v.consumeAliasAndCols(tokens, i)
+		return i, err
+	}
+
+	isCTE, err := v.checkSchemaAndTable(schemaTok, tableTok, cteNames)
+	if err != nil {
+		return i, err
+	}
+
+	var exprParts []string
+	exprParts = append(exprParts, v.cleaned[tokens[tableStartIdx].start:tokens[i-1].end])
+	var aliasSQL, colListSQL string
+
+	for i < len(tokens) {
+		tok := tokens[i]
+		if tok.kind == tokWord && tok.upper == "PARTITION" {
+			if i+1 >= len(tokens) || tokens[i+1].kind != tokLParen {
+				return i, errors.New("PARTITION 缺少括号")
+			}
+			closeIdx, perr := findMatchingParen(tokens, i+1)
+			if perr != nil {
+				return i, perr
+			}
+			if err := checkNoQueryTokens(tokens[i+2:closeIdx], "PARTITION"); err != nil {
+				return i, err
+			}
+			exprParts = append(exprParts, v.cleaned[tok.start:tokens[closeIdx].end])
+			i = closeIdx + 1
+			continue
+		}
+		if tok.kind == tokWord && tok.upper == "TABLESAMPLE" {
+			tsStart := tok.start
+			if i+2 >= len(tokens) || tokens[i+1].kind != tokWord || tokens[i+2].kind != tokLParen {
+				return i, errors.New("TABLESAMPLE 语法不完整")
+			}
+			closeIdx, perr := findMatchingParen(tokens, i+2)
+			if perr != nil {
+				return i, perr
+			}
+			if err := checkNoQueryTokens(tokens[i+3:closeIdx], "TABLESAMPLE"); err != nil {
+				return i, err
+			}
+			i = closeIdx + 1
+			if i+1 < len(tokens) && tokens[i].kind == tokWord && tokens[i].upper == "REPEATABLE" && tokens[i+1].kind == tokLParen {
+				repClose, rerr := findMatchingParen(tokens, i+1)
+				if rerr != nil {
+					return i, rerr
+				}
+				if err := checkNoQueryTokens(tokens[i+2:repClose], "REPEATABLE"); err != nil {
+					return i, err
+				}
+				i = repClose + 1
+			}
+			exprParts = append(exprParts, v.cleaned[tsStart:tokens[i-1].end])
+			continue
+		}
+		if i+2 < len(tokens) && tok.kind == tokWord &&
+			(tok.upper == "USE" || tok.upper == "FORCE" || tok.upper == "IGNORE") &&
+			tokens[i+1].kind == tokWord && (tokens[i+1].upper == "INDEX" || tokens[i+1].upper == "KEY") {
+			hintStart := tok.start
+			j := i + 2
+			if j < len(tokens) && tokens[j].kind == tokWord && tokens[j].upper == "FOR" {
+				j++
+				if j >= len(tokens) || tokens[j].kind != tokWord {
+					return j, errors.New("INDEX HINT FOR 语法不完整")
+				}
+				if tokens[j].upper == "JOIN" {
+					j++
+				} else if (tokens[j].upper == "ORDER" || tokens[j].upper == "GROUP") && j+1 < len(tokens) && tokens[j+1].kind == tokWord && tokens[j+1].upper == "BY" {
+					j += 2
+				} else {
+					return j, fmt.Errorf("不支持的 INDEX HINT FOR 目标：%q", tokens[j].raw)
+				}
+			}
+			if j >= len(tokens) || tokens[j].kind != tokLParen {
+				return j, errors.New("INDEX HINT 缺少括号")
+			}
+			closeIdx, herr := findMatchingParen(tokens, j)
+			if herr != nil {
+				return j, herr
+			}
+			if err := checkNoQueryTokens(tokens[j+1:closeIdx], "INDEX HINT"); err != nil {
+				return j, err
+			}
+			exprParts = append(exprParts, v.cleaned[hintStart:tokens[closeIdx].end])
+			i = closeIdx + 1
+			continue
+		}
+		if aliasSQL == "" {
+			nextIdx, aSQL, cSQL, aerr := v.consumeAliasAndCols(tokens, i)
+			if aerr != nil {
+				return nextIdx, aerr
+			}
+			if nextIdx > i {
+				aliasSQL = aSQL
+				colListSQL = cSQL
+				i = nextIdx
+				continue
+			}
+		}
+		break
+	}
+
+	if !isCTE {
+		if aliasSQL == "" {
+			aliasSQL = v.defaultAliasSQL(tableTok)
+		}
+		v.spans = append(v.spans, baseTableSpan{
+			start:      tokens[tableStartIdx].start,
+			end:        tokens[i-1].end,
+			tableExpr:  strings.Join(exprParts, " "),
+			aliasSQL:   aliasSQL,
+			colListSQL: colListSQL,
+		})
+	}
+	return i, nil
+}
+
+func (v *tableValidator) consumeAliasAndCols(tokens []sqlToken, idx int) (int, string, string, error) {
+	i := idx
+	var aliasSQL, colListSQL string
+	if i < len(tokens) && tokens[i].kind == tokWord && tokens[i].upper == "AS" {
+		if i+1 >= len(tokens) || !isTableIdentToken(tokens[i+1]) {
+			return i, "", "", errors.New("AS 后缺少别名")
+		}
+		aliasSQL = v.cleaned[tokens[i+1].start:tokens[i+1].end]
+		i += 2
+	} else if i < len(tokens) && isTableIdentToken(tokens[i]) {
+		if tokens[i].kind == tokQuotedIdent || !aliasStopWords[tokens[i].upper] {
+			aliasSQL = v.cleaned[tokens[i].start:tokens[i].end]
+			i++
+		}
+	}
+	if aliasSQL != "" && i < len(tokens) && tokens[i].kind == tokLParen {
+		closeIdx, err := findMatchingParen(tokens, i)
+		if err != nil {
+			return i, "", "", err
+		}
+		if err := checkNoQueryTokens(tokens[i+1:closeIdx], "列别名"); err != nil {
+			return i, "", "", err
+		}
+		colListSQL = v.cleaned[tokens[i].start:tokens[closeIdx].end]
+		i = closeIdx + 1
+	}
+	return i, aliasSQL, colListSQL, nil
+}
+
+func (v *tableValidator) validateSlice(tokens []sqlToken, inheritedCTEs map[string]bool, ignoreTopLevelFrom bool) error {
+	cteNames := cloneStringSet(inheritedCTEs)
 
 	for i := 0; i < len(tokens); i++ {
 		tok := tokens[i]
 
 		if tok.kind == tokLParen {
-			isFromFunc := i > 0 && tokens[i-1].kind == tokWord && fromClauseFuncNames[tokens[i-1].upper]
-			parenStack = append(parenStack, isFromFunc)
-			continue
-		}
-		if tok.kind == tokRParen {
-			if len(parenStack) > 0 {
-				parenStack = parenStack[:len(parenStack)-1]
+			closeIdx, err := findMatchingParen(tokens, i)
+			if err != nil {
+				return err
 			}
+			isFromFunc := i > 0 && tokens[i-1].kind == tokWord && fromClauseFuncNames[tokens[i-1].upper]
+			if err := v.validateSlice(tokens[i+1:closeIdx], cloneStringSet(cteNames), isFromFunc); err != nil {
+				return err
+			}
+			i = closeIdx
 			continue
 		}
 
-		if tok.kind == tokWord && tok.upper == "WITH" && (i == 0 || tokens[i-1].kind == tokLParen) {
+		if tok.kind == tokWord && tok.upper == "WITH" && i == 0 {
 			j := i + 1
 			recursive := false
 			if j < len(tokens) && tokens[j].kind == tokWord && tokens[j].upper == "RECURSIVE" {
@@ -642,7 +1155,7 @@ func validateTokenSliceTables(tokens []sqlToken, targetSchema string, allowedSet
 				if !isTableIdentToken(tokens[j]) {
 					return fmt.Errorf("无法解析 CTE 名称：%q", tokens[j].raw)
 				}
-				cteName := strings.ToLower(tokens[j].raw)
+				cteKey := v.cteLookupKey(tokens[j])
 				j++
 				if j < len(tokens) && tokens[j].kind == tokLParen {
 					closeCols, err := findMatchingParen(tokens, j)
@@ -652,7 +1165,7 @@ func validateTokenSliceTables(tokens []sqlToken, targetSchema string, allowedSet
 					j = closeCols + 1
 				}
 				if j >= len(tokens) || tokens[j].kind != tokWord || tokens[j].upper != "AS" {
-					return fmt.Errorf("CTE %q 缺少 AS 子句", cteName)
+					return fmt.Errorf("CTE %q 缺少 AS 子句", cteKey)
 				}
 				j++
 				if j < len(tokens) && tokens[j].kind == tokWord && tokens[j].upper == "NOT" {
@@ -662,7 +1175,7 @@ func validateTokenSliceTables(tokens []sqlToken, targetSchema string, allowedSet
 					j++
 				}
 				if j >= len(tokens) || tokens[j].kind != tokLParen {
-					return fmt.Errorf("CTE %q 缺少括号定义体", cteName)
+					return fmt.Errorf("CTE %q 缺少括号定义体", cteKey)
 				}
 				bodyClose, err := findMatchingParen(tokens, j)
 				if err != nil {
@@ -672,23 +1185,23 @@ func validateTokenSliceTables(tokens []sqlToken, targetSchema string, allowedSet
 				if recursive {
 					unionIdx := findTopLevelUnion(bodyTokens)
 					if unionIdx >= 0 {
-						if err := validateTokenSliceTables(bodyTokens[:unionIdx], targetSchema, allowedSet, cteNames); err != nil {
+						if err := v.validateSlice(bodyTokens[:unionIdx], cloneStringSet(cteNames), false); err != nil {
 							return err
 						}
 						recCTEs := cloneStringSet(cteNames)
-						recCTEs[cteName] = true
-						if err := validateTokenSliceTables(bodyTokens[unionIdx+1:], targetSchema, allowedSet, recCTEs); err != nil {
+						recCTEs[cteKey] = true
+						if err := v.validateSlice(bodyTokens[unionIdx+1:], recCTEs, false); err != nil {
 							return err
 						}
-					} else if err := validateTokenSliceTables(bodyTokens, targetSchema, allowedSet, cteNames); err != nil {
+					} else if err := v.validateSlice(bodyTokens, cloneStringSet(cteNames), false); err != nil {
 						return err
 					}
 				} else {
-					if err := validateTokenSliceTables(bodyTokens, targetSchema, allowedSet, cteNames); err != nil {
+					if err := v.validateSlice(bodyTokens, cloneStringSet(cteNames), false); err != nil {
 						return err
 					}
 				}
-				cteNames[cteName] = true
+				cteNames[cteKey] = true
 				j = bodyClose + 1
 				if j < len(tokens) && tokens[j].kind == tokComma {
 					j++
@@ -701,25 +1214,10 @@ func validateTokenSliceTables(tokens []sqlToken, targetSchema string, allowedSet
 		}
 
 		if tok.kind == tokWord && tok.upper == "FROM" {
-			if len(parenStack) > 0 && parenStack[len(parenStack)-1] {
+			if ignoreTopLevelFrom || isDistinctFrom(tokens, i) {
 				continue
 			}
-			nextIdx, err := parseTableRef(i + 1)
-			if err != nil {
-				return err
-			}
-			for nextIdx < len(tokens) && tokens[nextIdx].kind == tokComma {
-				nextIdx, err = parseTableRef(nextIdx + 1)
-				if err != nil {
-					return err
-				}
-			}
-			i = nextIdx - 1
-			continue
-		}
-
-		if tok.kind == tokWord && (tok.upper == "JOIN" || tok.upper == "STRAIGHT_JOIN") {
-			nextIdx, err := parseTableRef(i + 1)
+			nextIdx, err := v.parseFromList(tokens, i+1, cteNames)
 			if err != nil {
 				return err
 			}
@@ -746,17 +1244,29 @@ func findTopLevelUnion(tokens []sqlToken) int {
 	return -1
 }
 
-func openReadOnlyConn(ctx context.Context, dsn string, timeoutSec int) (*pgx.Conn, error) {
-	if strings.TrimSpace(dsn) == "" {
-		return nil, errors.New("未配置数据库连接 DSN")
+func rewriteQueryWithRowScope(cleaned string, spans []baseTableSpan, dialect string, rowScopeCol string) (string, int) {
+	if rowScopeCol == "" || len(spans) == 0 {
+		return cleaned, 0
 	}
-	cCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutSec)*time.Second)
-	defer cancel()
-	conn, err := pgx.Connect(cCtx, dsn)
-	if err != nil {
-		return nil, fmt.Errorf("连接只读数据库失败：%w", err)
+	sorted := make([]baseTableSpan, len(spans))
+	copy(sorted, spans)
+	sort.Slice(sorted, func(i, j int) bool {
+		return sorted[i].start > sorted[j].start
+	})
+	out := cleaned
+	for _, sp := range sorted {
+		var sub string
+		if dialect == DialectMySQL {
+			sub = fmt.Sprintf("(SELECT * FROM %s WHERE CAST(`%s` AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_bin = CAST(? AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_bin) AS %s", sp.tableExpr, rowScopeCol, sp.aliasSQL)
+		} else {
+			sub = fmt.Sprintf(`(SELECT * FROM %s WHERE "%s"::text = $1) AS %s`, sp.tableExpr, rowScopeCol, sp.aliasSQL)
+		}
+		if sp.colListSQL != "" {
+			sub += " " + sp.colListSQL
+		}
+		out = out[:sp.start] + sub + out[sp.end:]
 	}
-	return conn, nil
+	return out, len(sorted)
 }
 
 func IntrospectSchema(ctx context.Context, dsn string, rawCfg Config) (*SchemaInfo, error) {
@@ -768,90 +1278,6 @@ func IntrospectSchema(ctx context.Context, dsn string, rawCfg Config) (*SchemaIn
 		return introspectMySQLSchema(ctx, dsn, cfg)
 	}
 	return introspectPostgresSchema(ctx, dsn, cfg)
-}
-
-func introspectPostgresSchema(ctx context.Context, dsn string, cfg Config) (*SchemaInfo, error) {
-	conn, err := openReadOnlyConn(ctx, dsn, cfg.TimeoutSec)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
-
-	qCtx, cancel := context.WithTimeout(ctx, time.Duration(cfg.TimeoutSec)*time.Second)
-	defer cancel()
-	tx, err := conn.BeginTx(qCtx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-
-	if _, err := tx.Exec(qCtx, fmt.Sprintf("SET LOCAL statement_timeout = '%dms'", cfg.TimeoutSec*1000)); err != nil {
-		return nil, err
-	}
-
-	query := `
-		SELECT c.table_name, c.column_name, c.data_type, (c.is_nullable = 'YES') AS nullable
-		FROM information_schema.columns c
-		JOIN information_schema.tables t
-		  ON t.table_schema = c.table_schema AND t.table_name = c.table_name
-		WHERE c.table_schema = $1
-		  AND t.table_type IN ('BASE TABLE', 'VIEW')
-	`
-	args := []any{cfg.Schema}
-	if len(cfg.AllowedTables) > 0 {
-		query += ` AND c.table_name = ANY($2)`
-		args = append(args, cfg.AllowedTables)
-	}
-	query += ` ORDER BY c.table_name ASC, c.ordinal_position ASC LIMIT 1000`
-
-	rows, err := tx.Query(qCtx, query, args...)
-	if err != nil {
-		return nil, fmt.Errorf("读取数据库表结构失败：%w", err)
-	}
-	defer rows.Close()
-
-	byName := map[string]*TableSchema{}
-	var order []string
-	for rows.Next() {
-		var tName, cName, dType string
-		var nullable bool
-		if err := rows.Scan(&tName, &cName, &dType, &nullable); err != nil {
-			return nil, err
-		}
-		tb := byName[tName]
-		if tb == nil {
-			tb = &TableSchema{Schema: cfg.Schema, Name: tName}
-			byName[tName] = tb
-			order = append(order, tName)
-		}
-		tb.Columns = append(tb.Columns, ColumnSchema{Name: cName, DataType: dType, Nullable: nullable})
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	sort.Strings(order)
-	tables := make([]TableSchema, 0, len(order))
-	for _, name := range order {
-		tables = append(tables, *byName[name])
-	}
-	return &SchemaInfo{
-		Dialect: cfg.Dialect,
-		Schema:  cfg.Schema,
-		Tables:  tables,
-	}, nil
-}
-
-func normalizeSQLValue(v any) any {
-	switch x := v.(type) {
-	case nil:
-		return nil
-	case time.Time:
-		return x.UTC().Format(time.RFC3339)
-	case []byte:
-		return string(x)
-	default:
-		return x
-	}
 }
 
 func ExecuteReadOnlyQuery(ctx context.Context, dsn string, rawCfg Config, rawQuery string) (*QueryResult, error) {
@@ -866,84 +1292,4 @@ func ExecuteReadOnlyQuery(ctx context.Context, dsn string, rawCfg Config, rawQue
 		return executeMySQLReadOnlyQuery(ctx, dsn, cfg, rawQuery)
 	}
 	return executePostgresReadOnlyQuery(ctx, dsn, cfg, rawQuery)
-}
-
-func executePostgresReadOnlyQuery(ctx context.Context, dsn string, cfg Config, rawQuery string) (*QueryResult, error) {
-	cleanQuery, err := ValidateQuery(rawQuery, cfg)
-	if err != nil {
-		return nil, err
-	}
-
-	conn, err := openReadOnlyConn(ctx, dsn, cfg.TimeoutSec)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
-
-	qCtx, cancel := context.WithTimeout(ctx, time.Duration(cfg.TimeoutSec)*time.Second)
-	defer cancel()
-	tx, err := conn.BeginTx(qCtx, pgx.TxOptions{AccessMode: pgx.ReadOnly})
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
-
-	if _, err := tx.Exec(qCtx, fmt.Sprintf("SET LOCAL statement_timeout = '%dms'", cfg.TimeoutSec*1000)); err != nil {
-		return nil, err
-	}
-	if cfg.Schema != "" {
-		if _, err := tx.Exec(qCtx, fmt.Sprintf(`SET LOCAL search_path = "%s"`, cfg.Schema)); err != nil {
-			return nil, err
-		}
-	}
-
-	wrapped := fmt.Sprintf("SELECT * FROM (%s) AS _ng_sub LIMIT %d", cleanQuery, cfg.MaxRows+1)
-	var args []any
-	if cfg.RowScopeColumn != "" {
-		wrapped = fmt.Sprintf(`SELECT * FROM (%s) AS _ng_sub WHERE _ng_sub."%s"::text = $1 LIMIT %d`, cleanQuery, cfg.RowScopeColumn, cfg.MaxRows+1)
-		args = []any{cfg.RowScopeValue}
-	}
-
-	start := time.Now()
-	rows, err := tx.Query(qCtx, wrapped, args...)
-	if err != nil {
-		return nil, fmt.Errorf("只读 SQL 执行失败：%w", err)
-	}
-	defer rows.Close()
-
-	fds := rows.FieldDescriptions()
-	cols := make([]string, len(fds))
-	for i, fd := range fds {
-		cols[i] = string(fd.Name)
-	}
-
-	outRows := make([]map[string]any, 0)
-	truncated := false
-	for rows.Next() {
-		if len(outRows) >= cfg.MaxRows {
-			truncated = true
-			break
-		}
-		vals, err := rows.Values()
-		if err != nil {
-			return nil, err
-		}
-		rec := make(map[string]any, len(cols))
-		for i, col := range cols {
-			if i < len(vals) {
-				rec[col] = normalizeSQLValue(vals[i])
-			}
-		}
-		outRows = append(outRows, rec)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return &QueryResult{
-		Columns:    cols,
-		Rows:       outRows,
-		RowCount:   len(outRows),
-		Truncated:  truncated,
-		DurationMs: time.Since(start).Milliseconds(),
-	}, nil
 }

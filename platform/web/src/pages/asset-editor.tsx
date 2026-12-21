@@ -109,7 +109,7 @@ function Section({ title, children }: { title?: string; children: ReactNode }) {
 }
 
 /** 连接的配置：方式、地址、接口文档、认证与凭据、说明。 */
-function ConnectionFields({ spec, set, secret, setSecret, secretHint, slug, assetId, onJsonError }: { spec: AssetSpec; set: (p: Partial<AssetSpec>) => void; secret: string; setSecret: (v: string) => void; secretHint?: string; slug: string; assetId?: number; onJsonError?: (bad: boolean) => void }) {
+function ConnectionFields({ spec, set, secret, setSecret, secretHint, slug, assetId, onJsonError, onResetTest }: { spec: AssetSpec; set: (p: Partial<AssetSpec>) => void; secret: string; setSecret: (v: string) => void; secretHint?: string; slug: string; assetId?: number; onJsonError?: (bad: boolean) => void; onResetTest?: () => void }) {
   const { t } = useTranslation();
   const file = useRef<HTMLInputElement>(null);
   const auth = spec.auth ?? { type: "none" };
@@ -157,6 +157,7 @@ function ConnectionFields({ spec, set, secret, setSecret, secretHint, slug, asse
           <Segmented
             value={sqlDialect}
             onChange={(dialect) => {
+              onResetTest?.();
               const curSchema = (sqlCfg.schema ?? "").trim();
               if (dialect === "mysql") {
                 patchSql({ dialect, schema: curSchema === "public" ? "" : curSchema });
@@ -865,7 +866,7 @@ function AssetEditor({ forceKind, tabs }: { forceKind?: AssetKind; tabs?: ReactN
                 <option value="feishu-docs">{t("editor.feishuDocs")}</option><option value="tencent-docs">{t("editor.tencentDocs")}</option>
               </select>
             </Field> : <>
-            <ConnectionFields spec={spec} set={set} secret={secret} setSecret={setSecret} secretHint={existing.data?.asset.secret_hint} slug={slug} assetId={editing ? Number(id) : undefined} onJsonError={setConnJsonError} />
+            <ConnectionFields spec={spec} set={set} secret={secret} setSecret={setSecret} secretHint={existing.data?.asset.secret_hint} slug={slug} assetId={editing ? Number(id) : undefined} onJsonError={setConnJsonError} onResetTest={() => setTest(null)} />
             <div className="flex flex-wrap items-center gap-3">
               <Button type="button" variant="secondary" disabled={busy} onClick={runTest}>
                 {busy ? t("connections.testing") : t("connections.test")}

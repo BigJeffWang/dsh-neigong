@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -13,6 +12,7 @@ import (
 	"github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5"
 	"github.com/vibeinging/dsh-neigong/platform/server/internal/rbac"
+	"github.com/vibeinging/dsh-neigong/platform/server/internal/sqlconn"
 )
 
 func TestSQLConnectionEndToEndAndRowIsolation(t *testing.T) {
@@ -21,7 +21,6 @@ func TestSQLConnectionEndToEndAndRowIsolation(t *testing.T) {
 		t.Skip("DSH_NEIGONG_TEST_DSN not set")
 	}
 
-	// Seed an isolated legacy SQL table with multi-department rows.
 	c, err := pgx.Connect(context.Background(), dsn)
 	if err != nil {
 		t.Fatalf("pgx connect: %v", err)
@@ -81,7 +80,6 @@ func TestSQLConnectionEndToEndAndRowIsolation(t *testing.T) {
 		},
 	}
 
-	// 1. 试连：发现只读表与 sql_schema / sql_query 工具
 	code, body = admin.do("POST", "/api/admin/connections/test", map[string]any{
 		"spec":   sqlSpec,
 		"secret": dsn,
@@ -99,7 +97,6 @@ func TestSQLConnectionEndToEndAndRowIsolation(t *testing.T) {
 		t.Fatalf("unexpected SQL test connection result: %+v", testRes)
 	}
 
-	// 2. 注册连接（DSN 加密存入 secret，绝不回显在 spec）并同步工具
 	code, body = admin.do("POST", "/api/hub", map[string]any{
 		"kind": "connection", "slug": "legacy-sql", "scope": map[string]any{"all": true}, "delivery": "auto",
 		"spec": sqlSpec, "secret": dsn,
@@ -116,7 +113,6 @@ func TestSQLConnectionEndToEndAndRowIsolation(t *testing.T) {
 	code, body = admin.do("POST", fmt.Sprintf("/api/admin/connections/%d/sync", connID), map[string]any{}, nil)
 	expect(t, "同步 SQL 工具", code, 200, body)
 
-	// 3. 采购部员工通过 /mcp 调用 sql_query：仅能看到采购部 PO-101，研发部 PO-102 被自动行级隔离屏蔽
 	empCli := newClient(t, f.ts.URL)
 	callMCP := func(toolName string, args map[string]any) (int, []byte) {
 		return empCli.do("POST", "/mcp", map[string]any{
@@ -132,7 +128,13 @@ func TestSQLConnectionEndToEndAndRowIsolation(t *testing.T) {
 		t.Fatalf("expected row-level isolation for 采购部 only, got: %s", rawStr)
 	}
 
-	// 4. 写操作或分号堆叠注入必须被拦截
+	// Constant-column alias must not bypass row-level isolation.
+	code, body = callMCP("sql_query", map[string]any{"query": "SELECT '采购部' AS department, po_no, amount_yuan FROM legacy_po_view"})
+	expect(t, "常量列不得绕过行级隔离", code, 200, body)
+	if strings.Contains(string(body), "PO-102") || strings.Contains(string(body), "99000") {
+		t.Fatalf("constant column bypassed row isolation: %s", body)
+	}
+
 	code, body = callMCP("sql_query", map[string]any{"query": "SELECT * FROM legacy_po_view; DROP TABLE legacy_po_view"})
 	expect(t, "拦截危险 SQL", code, 200, body)
 	var rpc struct {
@@ -148,7 +150,6 @@ func TestSQLConnectionEndToEndAndRowIsolation(t *testing.T) {
 		t.Fatalf("expected stacked SQL injection to fail, got: %s", body)
 	}
 
-	// 5. 未在 allowed_tables 白名单中的表必须在执行期拦截
 	code, body = callMCP("sql_query", map[string]any{"query": "SELECT employee, salary FROM legacy_secret_payroll"})
 	expect(t, "拦截非白名单表查询", code, 200, body)
 	rpc.Result.IsError = false
@@ -158,7 +159,7 @@ func TestSQLConnectionEndToEndAndRowIsolation(t *testing.T) {
 	}
 }
 
-func TestSQLConnectionMySQLSpecAndLiveE2E(t *testing.T) {
+func TestSQLConnectionMySQLSpecValidation(t *testing.T) {
 	f := newPrincipalFixture(t)
 	admin := newClient(t, f.ts.URL)
 	code, body := admin.do("POST", "/api/auth/login", map[string]string{"username": "admin", "password": "admin-password-123"}, nil)
@@ -174,38 +175,33 @@ func TestSQLConnectionMySQLSpecAndLiveE2E(t *testing.T) {
 	}, nil)
 	expect(t, "拒绝未知 SQL 方言", code, 400, body)
 
+	code, body = admin.do("POST", "/api/hub", map[string]any{
+		"kind": "connection", "slug": "mysql-spec-only", "scope": map[string]any{"all": true}, "delivery": "auto",
+		"spec": map[string]any{
+			"title": "MySQL 只读库配置校验",
+			"type":  "sql",
+			"sql":   map[string]any{"dialect": "mysql", "schema": "erp-prod", "allowed_tables": []string{"orders"}},
+		},
+		"secret": "mysql://readonly:pass@127.0.0.1:3306/erp-prod",
+	}, nil)
+	expect(t, "接受 MySQL 方言及含连字符库名配置", code, 201, body)
+}
+
+func TestSQLConnectionMySQLLiveE2E(t *testing.T) {
 	mysqlDSN := strings.TrimSpace(os.Getenv("DSH_NEIGONG_TEST_MYSQL_DSN"))
 	if mysqlDSN == "" {
-		code, body = admin.do("POST", "/api/hub", map[string]any{
-			"kind": "connection", "slug": "mysql-spec-only", "scope": map[string]any{"all": true}, "delivery": "auto",
-			"spec": map[string]any{
-				"title": "MySQL 只读库配置校验",
-				"type":  "sql",
-				"sql":   map[string]any{"dialect": "mysql", "allowed_tables": []string{"orders"}},
-			},
-			"secret": "mysql://readonly:pass@127.0.0.1:3306/erp",
-		}, nil)
-		expect(t, "接受 MySQL 方言配置", code, 201, body)
-		return
+		t.Skip("DSH_NEIGONG_TEST_MYSQL_DSN not set")
 	}
 
-	u, err := url.Parse(mysqlDSN)
+	mc, err := sqlconn.NormalizeMySQLDSNForTest(mysqlDSN, 10)
 	if err != nil {
 		t.Fatalf("parse DSH_NEIGONG_TEST_MYSQL_DSN: %v", err)
 	}
-	mc := mysql.NewConfig()
-	mc.Net = "tcp"
-	mc.Addr = u.Host
-	if u.User != nil {
-		mc.User = u.User.Username()
-		mc.Passwd, _ = u.User.Password()
-	}
-	mc.DBName = strings.TrimPrefix(u.Path, "/")
-	mc.ParseTime = true
-	seedDB, err := sql.Open("mysql", mc.FormatDSN())
+	connector, err := mysql.NewConnector(mc)
 	if err != nil {
-		t.Fatalf("open mysql seed db: %v", err)
+		t.Fatalf("mysql connector: %v", err)
 	}
+	seedDB := sql.OpenDB(connector)
 	defer seedDB.Close()
 
 	for _, stmt := range []string{
@@ -224,6 +220,11 @@ func TestSQLConnectionMySQLSpecAndLiveE2E(t *testing.T) {
 		_, _ = seedDB.Exec(`DROP TABLE IF EXISTS legacy_mysql_po`)
 		_, _ = seedDB.Exec(`DROP TABLE IF EXISTS legacy_mysql_secret`)
 	})
+
+	f := newPrincipalFixture(t)
+	admin := newClient(t, f.ts.URL)
+	code, body := admin.do("POST", "/api/auth/login", map[string]string{"username": "admin", "password": "admin-password-123"}, nil)
+	expect(t, "管理员登录", code, 200, body)
 
 	emp := f.user(t, "buyer-mysql", nil)
 	_, err = f.st.DB().ExecContext(context.Background(), `UPDATE users SET department = '采购部' WHERE id = $1`, emp.ID)
@@ -282,6 +283,12 @@ func TestSQLConnectionMySQLSpecAndLiveE2E(t *testing.T) {
 	rawStr := string(body)
 	if !strings.Contains(rawStr, "MPO-101") || strings.Contains(rawStr, "MPO-102") || strings.Contains(rawStr, "研发部") {
 		t.Fatalf("expected MySQL row-level isolation for 采购部 only, got: %s", rawStr)
+	}
+
+	code, body = callMCP("sql_query", map[string]any{"query": "SELECT '采购部' AS department, po_no, amount_yuan FROM legacy_mysql_po"})
+	expect(t, "MySQL 常量列不得绕过行级隔离", code, 200, body)
+	if strings.Contains(string(body), "MPO-102") || strings.Contains(string(body), "99000") {
+		t.Fatalf("MySQL constant column bypassed row isolation: %s", body)
 	}
 
 	code, body = callMCP("sql_query", map[string]any{"query": "SELECT secret FROM legacy_mysql_secret"})

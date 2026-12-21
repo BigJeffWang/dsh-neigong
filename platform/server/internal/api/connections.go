@@ -561,6 +561,11 @@ func (s *Server) validateToolArgs(ctx context.Context, a *store.Asset, t *store.
 			q, _ := m["query"].(string)
 			cfg := sqlConfigFromSpec(sp, "")
 			if cfg.Dialect == sqlconn.DialectMySQL && cfg.Schema == "" {
+				if dsn, derr := s.connSecret(ctx, a.ID, sp, nil); derr == nil && dsn != "" {
+					cfg.Schema = sqlconn.ExtractMySQLDBName(dsn)
+				}
+			}
+			if cfg.Dialect == sqlconn.DialectMySQL && cfg.Schema == "" {
 				if _, err := sqlconn.ValidateReadOnlySQLForDialect(q, cfg.Dialect); err != nil {
 					return err
 				}

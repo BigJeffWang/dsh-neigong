@@ -27,6 +27,18 @@ jobs:
           --health-interval=5s
           --health-timeout=5s
           --health-retries=10
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: mysql
+          MYSQL_DATABASE: dsh_test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pmysql"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
     defaults:
       run:
         working-directory: platform
@@ -67,6 +79,7 @@ jobs:
         working-directory: platform/server
         env:
           DSH_NEIGONG_TEST_DSN: postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
+          DSH_NEIGONG_TEST_MYSQL_DSN: mysql://root:mysql@127.0.0.1:3306/dsh_test
         run: |
           go vet ./...
           go test ./...
