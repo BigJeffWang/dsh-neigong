@@ -1,0 +1,87 @@
+{
+  "openapi": "3.0.0",
+  "info": {
+    "title": "EspoCRM REST API",
+    "version": "9.0"
+  },
+  "paths": {
+    "/api/v1/App/user": {
+      "get": {
+        "operationId": "whoami",
+        "summary": "获取当前调用对应的 EspoCRM 用户与权限信息"
+      }
+    },
+    "/api/v1/Account": {
+      "get": {
+        "operationId": "listAccounts",
+        "summary": "列出当前员工可见的客户列表（按团队与本人行级权限过滤）"
+      },
+      "post": {
+        "operationId": "createAccount",
+        "summary": "以当前员工本人身份创建客户记录（写操作）",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["name"],
+                "properties": {
+                  "name": { "type": "string" },
+                  "sicCode": { "type": "string" },
+                  "description": { "type": "string" },
+                  "assignedUserId": { "type": "string" },
+                  "teamsIds": {
+                    "type": "array",
+                    "items": { "type": "string" }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/Account/{id}": {
+      "get": {
+        "operationId": "getAccount",
+        "summary": "按 ID 查询单个客户详情（校验行级权限与字段脱敏）",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }
+        ]
+      }
+    },
+    "/api/v1/Opportunity": {
+      "get": {
+        "operationId": "listOpportunities",
+        "summary": "列出当前员工可见的商机列表"
+      },
+      "post": {
+        "operationId": "createOpportunity",
+        "summary": "以当前员工本人身份创建商机记录（写操作）",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["name"],
+                "properties": {
+                  "name": { "type": "string" },
+                  "amount": { "type": "number" },
+                  "stage": { "type": "string" },
+                  "accountId": { "type": "string" },
+                  "assignedUserId": { "type": "string" },
+                  "teamsIds": {
+                    "type": "array",
+                    "items": { "type": "string" }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
