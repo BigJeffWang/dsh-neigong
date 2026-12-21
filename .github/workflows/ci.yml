@@ -46,8 +46,12 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm build
 
-      - name: Verify embedded client plugin snapshot
-        run: node connect-plugin/build.mjs --verify
+      - name: Verify and test connect-plugin
+        working-directory: platform/connect-plugin
+        run: |
+          node build.mjs --verify
+          npm ci --no-audit --no-fund
+          npm test
 
       - name: Embed web UI assets
         run: |
@@ -68,11 +72,22 @@ jobs:
           go test ./...
           CGO_ENABLED=0 go build -trimpath -o ../dist/dsh-neigong ./cmd/dsh-neigong
 
-      - name: Go vet & test extensions
+      - name: Test extensions
         run: |
-          (cd extensions/sdk-go && go vet ./... && go test ./...)
-          (cd extensions/official/ee-jwt-adapter && go vet ./... && go test ./...)
-          (cd extensions/examples/demo-extension && go vet ./... && go test ./...)
+          for dir in \
+            extensions/sdk-go \
+            extensions/official/ee-jwt-adapter \
+            extensions/examples/demo-extension \
+            extensions/official/legacy-http-proxy \
+            extensions/official/redmine-adapter; do
+            (cd "$dir" && go vet ./... && go test ./...) || exit 1
+          done
+          for dir in \
+            extensions/official/claude-code \
+            extensions/official/legacy-probe \
+            extensions/official/remote-ssh; do
+            (cd "$dir" && npm test) || exit 1
+          done
 
   server-windows:
     name: Server Windows build & test
