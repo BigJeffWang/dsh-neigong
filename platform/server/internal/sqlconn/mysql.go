@@ -16,7 +16,7 @@ import (
 	"github.com/go-sql-driver/mysql"
 )
 
-func NormalizeMySQLDSNForTest(raw string, timeoutSec int) (*mysql.Config, error) {
+func ParseMySQLDSN(raw string, timeoutSec int) (*mysql.Config, error) {
 	return normalizeMySQLDSN(raw, timeoutSec)
 }
 
@@ -259,7 +259,7 @@ func normalizeMySQLValue(v any, ct *sql.ColumnType) any {
 		case "DATE":
 			return x.Format("2006-01-02")
 		case "DATETIME":
-			return x.Format("2006-01-02 15:04:05")
+			return x.Format("2006-01-02 15:04:05.999999")
 		default:
 			return x.UTC().Format(time.RFC3339)
 		}

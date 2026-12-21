@@ -49,6 +49,9 @@ func introspectPostgresSchema(ctx context.Context, dsn string, cfg Config) (*Sch
 	if _, err := tx.Exec(qCtx, fmt.Sprintf("SET LOCAL statement_timeout = '%dms'", cfg.TimeoutSec*1000)); err != nil {
 		return nil, err
 	}
+	if _, err := tx.Exec(qCtx, "SET LOCAL standard_conforming_strings = on"); err != nil {
+		return nil, err
+	}
 
 	query := `
 		SELECT c.table_name, c.column_name, c.data_type, (c.is_nullable = 'YES') AS nullable
@@ -111,7 +114,7 @@ func normalizePostgresValue(v any, oid uint32) any {
 		case pgOIDDate:
 			return x.Format("2006-01-02")
 		case pgOIDTimestamp:
-			return x.Format("2006-01-02 15:04:05")
+			return x.Format("2006-01-02 15:04:05.999999")
 		default:
 			return x.UTC().Format(time.RFC3339)
 		}
@@ -147,6 +150,9 @@ func executePostgresReadOnlyQuery(ctx context.Context, dsn string, cfg Config, r
 	defer func() { _ = tx.Rollback(context.WithoutCancel(ctx)) }()
 
 	if _, err := tx.Exec(qCtx, fmt.Sprintf("SET LOCAL statement_timeout = '%dms'", cfg.TimeoutSec*1000)); err != nil {
+		return nil, err
+	}
+	if _, err := tx.Exec(qCtx, "SET LOCAL standard_conforming_strings = on"); err != nil {
 		return nil, err
 	}
 	if cfg.Schema != "" {

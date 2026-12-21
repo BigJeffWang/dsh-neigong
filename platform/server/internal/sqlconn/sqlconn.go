@@ -112,11 +112,13 @@ var fromClauseFuncNames = map[string]bool{
 	"EXTRACT":   true,
 	"TRIM":      true,
 	"SUBSTRING": true,
+	"SUBSTR":    true,
 	"OVERLAY":   true,
 }
 
 var forClauseFuncNames = map[string]bool{
 	"SUBSTRING": true,
+	"SUBSTR":    true,
 	"OVERLAY":   true,
 }
 
@@ -454,6 +456,9 @@ func scanReadOnlySQL(query string, dialect string) (string, []sqlToken, error) {
 		if dialect == DialectMySQL && ch == '@' {
 			return "", nil, errors.New("出于安全隔离策略，MySQL 只读 SQL 不允许使用 @ 变量")
 		}
+		if dialect == DialectMySQL && ch == '?' {
+			return "", nil, errors.New("出于安全隔离策略，MySQL 只读 SQL 不允许使用 ? 参数占位符")
+		}
 
 		if ch == '\'' {
 			if dialect == DialectPostgres && hasEscapedStringPrefix(tokens, cleaned.Len()) {
@@ -465,7 +470,7 @@ func scanReadOnlySQL(query string, dialect string) (string, []sqlToken, error) {
 			for i++; i < n; i++ {
 				c := query[i]
 				if dialect == DialectMySQL && c == '\\' {
-					return "", nil, errors.New("出于安全隔离策略，MySQL 只读 SQL 字符串不允许使用反斜杠转义，请改用双写单引号 ''")
+					return "", nil, errors.New("出于安全隔离策略，MySQL 只读 SQL 字符串不允许使用反斜杠转义")
 				}
 				cleaned.WriteByte(c)
 				if c == '\'' {
@@ -485,8 +490,8 @@ func scanReadOnlySQL(query string, dialect string) (string, []sqlToken, error) {
 			continue
 		}
 
-		if ch == '"' || ch == '`' {
-			if ch == '"' && dialect == DialectPostgres && hasUnicodePrefix(tokens) {
+		if ch == '"' || (dialect == DialectMySQL && ch == '`') {
+			if ch == '"' && dialect == DialectPostgres && hasUnicodePrefix(tokens, cleaned.Len()) {
 				return "", nil, errors.New("出于安全隔离策略，PostgreSQL 只读 SQL 不允许使用 U& Unicode 转义标识符")
 			}
 			quote := ch
@@ -544,11 +549,6 @@ func scanReadOnlySQL(query string, dialect string) (string, []sqlToken, error) {
 			tokens = append(tokens, sqlToken{kind: tokDot, raw: ".", start: start, end: cleaned.Len()})
 		default:
 			r, size := utf8.DecodeRuneInString(query[i:])
-			if unicode.IsSpace(r) {
-				cleaned.WriteString(query[i : i+size])
-				i += size - 1
-				continue
-			}
 			if isIdentRuneStart(r) {
 				wordStart := i
 				cleaned.WriteString(query[i : i+size])
@@ -612,13 +612,13 @@ func hasEscapedStringPrefix(tokens []sqlToken, curCleanedPos int) bool {
 			return true
 		}
 	}
-	return hasUnicodePrefix(tokens)
+	return hasUnicodePrefix(tokens, curCleanedPos)
 }
 
-func hasUnicodePrefix(tokens []sqlToken) bool {
+func hasUnicodePrefix(tokens []sqlToken, curCleanedPos int) bool {
 	if len(tokens) >= 2 {
 		t1, t2 := tokens[len(tokens)-2], tokens[len(tokens)-1]
-		if t1.kind == tokWord && t1.upper == "U" && t2.kind == tokOther && t2.raw == "&" {
+		if t1.kind == tokWord && t1.upper == "U" && t2.kind == tokOther && t2.raw == "&" && t1.end == t2.start && t2.end == curCleanedPos {
 			return true
 		}
 	}
@@ -756,10 +756,10 @@ func (v *tableValidator) matchAllowedTable(tok sqlToken) bool {
 }
 
 func (v *tableValidator) cteLookupKey(tok sqlToken) string {
-	if v.dialect == DialectPostgres && tok.kind == tokQuotedIdent {
-		return tok.raw
+	if v.dialect == DialectPostgres && tok.kind == tokWord {
+		return strings.ToLower(tok.raw)
 	}
-	return strings.ToLower(tok.raw)
+	return tok.raw
 }
 
 func (v *tableValidator) defaultAliasSQL(tableTok sqlToken) string {
@@ -842,8 +842,23 @@ func (v *tableValidator) consumeJoinOnExpr(tokens []sqlToken, startIdx int, cteN
 		if tok.kind == tokComma {
 			return i, nil
 		}
-		if tok.kind == tokWord && (outerClauseStopWords[tok.upper] || joinModifierWords[tok.upper] || tok.upper == "JOIN" || tok.upper == "STRAIGHT_JOIN") {
-			return i, nil
+		if i > startIdx && tokens[i-1].kind == tokDot {
+			i++
+			continue
+		}
+		if tok.kind == tokWord {
+			if outerClauseStopWords[tok.upper] || tok.upper == "JOIN" || tok.upper == "STRAIGHT_JOIN" {
+				return i, nil
+			}
+			if joinModifierWords[tok.upper] {
+				j := i
+				for j < len(tokens) && tokens[j].kind == tokWord && joinModifierWords[tokens[j].upper] {
+					j++
+				}
+				if j < len(tokens) && tokens[j].kind == tokWord && (tokens[j].upper == "JOIN" || tokens[j].upper == "STRAIGHT_JOIN") {
+					return i, nil
+				}
+			}
 		}
 		if tok.kind == tokLParen {
 			closeIdx, err := findMatchingParen(tokens, i)
@@ -860,6 +875,29 @@ func (v *tableValidator) consumeJoinOnExpr(tokens []sqlToken, startIdx int, cteN
 		i++
 	}
 	return i, nil
+}
+
+func isDerivedQueryTokens(inner []sqlToken) bool {
+	i := 0
+	for i < len(inner) && inner[i].kind == tokLParen {
+		i++
+	}
+	if i < len(inner) && inner[i].kind == tokWord && (inner[i].upper == "SELECT" || inner[i].upper == "WITH" || inner[i].upper == "VALUES") {
+		return true
+	}
+	depth := 0
+	for _, tok := range inner {
+		if tok.kind == tokLParen {
+			depth++
+		} else if tok.kind == tokRParen {
+			if depth > 0 {
+				depth--
+			}
+		} else if depth == 0 && tok.kind == tokWord && (tok.upper == "UNION" || tok.upper == "INTERSECT" || tok.upper == "EXCEPT") {
+			return true
+		}
+	}
+	return false
 }
 
 func (v *tableValidator) parseTableItem(tokens []sqlToken, startIdx int, cteNames map[string]bool) (int, error) {
@@ -884,7 +922,7 @@ func (v *tableValidator) parseTableItem(tokens []sqlToken, startIdx int, cteName
 		if len(inner) == 0 {
 			return i, errors.New("FROM/JOIN 括号为空")
 		}
-		if !hasOnly && inner[0].kind == tokWord && (inner[0].upper == "SELECT" || inner[0].upper == "WITH") {
+		if !hasOnly && isDerivedQueryTokens(inner) {
 			if err := v.validateSlice(inner, cloneStringSet(cteNames), false); err != nil {
 				return i, err
 			}

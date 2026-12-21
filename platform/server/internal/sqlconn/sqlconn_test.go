@@ -22,6 +22,7 @@ func TestValidateReadOnlySQL(t *testing.T) {
 		"SELECT * FROM orders WHERE status IS NOT DISTINCT FROM 'open'",
 		"SELECT * FROM ONLY orders",
 		"SELECT * FROM orders TABLESAMPLE BERNOULLI(10)",
+		`SELECT u & "mask" FROM orders`,
 	}
 	for _, q := range valid {
 		cleaned, err := ValidateReadOnlySQL(q)
@@ -64,7 +65,6 @@ func TestValidateReadOnlySQL(t *testing.T) {
 		"SELECT LOAD_FILE('/etc/passwd')",
 		"SELECT * FROM orders INTO OUTFILE '/tmp/x'",
 		"SELECT * FROM orders INTO DUMPFILE '/tmp/x'",
-		"SELECT `sleep`(5)",
 		`SELECT E'\' ' || (SELECT secret FROM secret_users LIMIT 1) /* ' */ FROM orders`,
 		`SELECT e'\' ' FROM orders`,
 		`SELECT U&"pg_\0073leep"(5)`,
@@ -102,6 +102,8 @@ func TestValidateReadOnlySQLMySQL(t *testing.T) {
 	invalid := []string{
 		"SELECT @@datadir",
 		"SELECT @a := 1",
+		"SELECT * FROM orders WHERE id = ?",
+		"SELECT `sleep`(5)",
 		`SELECT "\" " , (SELECT secret FROM secret_users LIMIT 1), SLEEP(5), @@version /* " */ FROM orders`,
 		`SELECT 'a\' ; DROP TABLE orders -- '`,
 		`SELECT 'a\\' ; DROP TABLE orders -- '`,
@@ -142,7 +144,11 @@ func TestValidateAllowedTables(t *testing.T) {
 		"SELECT * FROM orders TABLESAMPLE BERNOULLI(10)",
 		"SELECT o.id FROM orders o TABLESAMPLE BERNOULLI(10)",
 		"SELECT o.id, i.sku FROM orders o JOIN items i ON o.id = i.order_id",
+		"SELECT o.id, i.sku FROM orders o JOIN items i ON LEFT(o.code, 4) = RIGHT(i.sku, 4)",
+		"SELECT o.id FROM orders o JOIN items i ON o.left = i.right AND o.order = i.order AND o.group = i.group",
 		"SELECT o.id, i.sku FROM orders AS o LEFT OUTER JOIN items AS i ON o.id = i.order_id",
+		"SELECT * FROM (VALUES (1), (2)) v(x)",
+		"SELECT * FROM ((SELECT id FROM orders) UNION ALL (SELECT id FROM items)) t",
 		"WITH recent AS (SELECT id, created_at FROM orders) SELECT EXTRACT(YEAR FROM created_at), TRIM(BOTH ' ' FROM id::text) FROM recent",
 		"WITH RECURSIVE cnt(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM cnt WHERE n < 5) SELECT * FROM cnt",
 		"SELECT SUBSTRING(name FROM 1 FOR 3) FROM orders",
@@ -162,6 +168,11 @@ func TestValidateAllowedTables(t *testing.T) {
 		"SELECT o.id FROM `orders` o USE INDEX (idx_dept) JOIN `items` i ON o.id = i.order_id",
 		"SELECT o.id FROM `porders` PARTITION (p0) o",
 		"SELECT o.id FROM `porders` PARTITION (p0) AS o USE INDEX FOR JOIN (idx_dept)",
+		"WITH x AS (SELECT id FROM orders) SELECT * FROM x",
+		"WITH X AS (SELECT id FROM orders) SELECT * FROM X",
+		"SELECT o.id FROM orders o JOIN items i ON SUBSTR(o.name FROM 1) = i.name",
+		"SELECT * FROM (VALUES ROW(1), ROW(2)) v(x)",
+		"SELECT * FROM ((SELECT id FROM orders) UNION (SELECT id FROM items)) u",
 	}
 	for _, q := range validMySQL {
 		if _, err := ValidateQuery(q, mysqlCfg); err != nil {
@@ -202,6 +213,10 @@ func TestValidateAllowedTables(t *testing.T) {
 		"SELECT * FROM generate_series(1, 10)",
 		"WITH recent AS (SELECT id FROM orders) SELECT * FROM public.recent",
 		"SELECT * FROM orders, LATERAL (SELECT * FROM secret_users) s",
+		"SELECT * FROM orders\u00a0x",
+		"SELECT * FROM orders\u3000y",
+		"SELECT * FROM (VALUES ((SELECT secret FROM secret_users))) v(x)",
+		"SELECT * FROM ((secret_users JOIN orders ON 1=1))",
 	}
 	for _, q := range invalidPG {
 		if _, err := ValidateQuery(q, pgCfg); err == nil {
@@ -224,6 +239,9 @@ func TestValidateAllowedTables(t *testing.T) {
 		"SELECT * FROM `other_db`.`orders`",
 		"SELECT * FROM `orders` STRAIGHT_JOIN `secret_users` ON 1=1",
 		"SELECT * FROM `information_schema`.`tables`",
+		"WITH SECRET_USERS AS (SELECT 1 AS a) SELECT * FROM secret_users",
+		"WITH Secret_Users AS (SELECT 1 AS a) SELECT * FROM `secret_users`",
+		"SELECT * FROM orders\u00a0x",
 	}
 	for _, q := range invalidMySQL {
 		if _, err := ValidateQuery(q, mysqlCfg); err == nil {
@@ -546,8 +564,27 @@ func TestLiveMySQLIntrospectAndRowScope(t *testing.T) {
 		t.Fatalf("expected partitioned table scoped query to return 1 row, got err=%v res=%+v", err, partRes)
 	}
 
+	cteRes, err := ExecuteReadOnlyQuery(ctx, dsn, Config{
+		Dialect:        DialectMySQL,
+		AllowedTables:  []string{"sqlconn_mysql_orders"},
+		RowScopeColumn: "department",
+		RowScopeValue:  "采购部",
+	}, "WITH X AS (SELECT id, department FROM sqlconn_mysql_orders) SELECT * FROM X ORDER BY id")
+	if err != nil || cteRes.RowCount != 2 {
+		t.Fatalf("expected exact-case CTE scoped query to return 2 采购部 rows, got err=%v res=%+v", err, cteRes)
+	}
+
+	unionRes, err := ExecuteReadOnlyQuery(ctx, dsn, Config{
+		Dialect:       DialectMySQL,
+		AllowedTables: []string{"sqlconn_mysql_orders"},
+	}, "SELECT * FROM ((SELECT id FROM sqlconn_mysql_orders WHERE department = '采购部') UNION ALL (SELECT id FROM sqlconn_mysql_orders WHERE department = '财务部')) u")
+	if err != nil || unionRes.RowCount != 3 {
+		t.Fatalf("expected double-paren UNION derived query to return 3 rows, got err=%v res=%+v", err, unionRes)
+	}
+
 	for _, bad := range []string{
 		"SELECT * FROM sqlconn_mysql_secrets",
+		"WITH SQLCONN_MYSQL_SECRETS AS (SELECT 1 AS a) SELECT * FROM sqlconn_mysql_secrets",
 		"SELECT * FROM sqlconn_mysql_orders STRAIGHT_JOIN sqlconn_mysql_secrets ON 1=1",
 		"SELECT o.id, s.secret FROM sqlconn_mysql_porders PARTITION (p0) o, sqlconn_mysql_secrets s",
 		`SELECT "\" " , (SELECT secret FROM sqlconn_mysql_secrets LIMIT 1) /* " */ FROM sqlconn_mysql_orders`,
@@ -558,6 +595,14 @@ func TestLiveMySQLIntrospectAndRowScope(t *testing.T) {
 			AllowedTables: []string{"sqlconn_mysql_orders", "sqlconn_mysql_porders"},
 		}, bad); err == nil {
 			t.Fatalf("expected mysql query %q to be blocked", bad)
+		}
+		if _, err := ExecuteReadOnlyQuery(ctx, dsn, Config{
+			Dialect:        DialectMySQL,
+			AllowedTables:  []string{"sqlconn_mysql_orders", "sqlconn_mysql_porders"},
+			RowScopeColumn: "department",
+			RowScopeValue:  "采购部",
+		}, bad); err == nil {
+			t.Fatalf("expected scoped mysql query %q to be blocked", bad)
 		}
 	}
 }

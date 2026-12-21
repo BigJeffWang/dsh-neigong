@@ -378,7 +378,7 @@ export default {
     sqlMaxRows: "Max rows per query (1–500)",
     sqlRowScopeCol: "Row-scope filter column (optional, body_lock equivalent)",
     sqlRowScopeVar: "Row-scope user variable template",
-    sqlRowScopeHint: "For example column department + template {{user.department}}: the server rewrites every query to scope rows to the active employee.",
+    sqlRowScopeHint: "For example column department + template {{user.department}}: the server pushes the employee filter onto every queried table (each queried table must include this column).",
     sqlSafetyNote: "Server enforces READ ONLY transactions, validates allowed tables at query time, blocks stacked semicolons and write/sleep functions, and exposes only sql_schema and sql_query.",
     sqlSummaryDialect: "Dialect",
     sqlSummarySchema: "Schema / Database",

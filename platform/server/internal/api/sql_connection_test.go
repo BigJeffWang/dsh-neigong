@@ -193,7 +193,7 @@ func TestSQLConnectionMySQLLiveE2E(t *testing.T) {
 		t.Skip("DSH_NEIGONG_TEST_MYSQL_DSN not set")
 	}
 
-	mc, err := sqlconn.NormalizeMySQLDSNForTest(mysqlDSN, 10)
+	mc, err := sqlconn.ParseMySQLDSN(mysqlDSN, 10)
 	if err != nil {
 		t.Fatalf("parse DSH_NEIGONG_TEST_MYSQL_DSN: %v", err)
 	}

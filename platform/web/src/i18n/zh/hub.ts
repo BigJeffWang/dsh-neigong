@@ -376,7 +376,7 @@ export default {
     sqlMaxRows: "单次最大返回行数（1–500）",
     sqlRowScopeCol: "行级权限过滤列名（可选，等价 body_lock）",
     sqlRowScopeVar: "行级过滤员工变量模板",
-    sqlRowScopeHint: "例如列名填 department、模板填 {{user.department}}，服务端会强制按当前员工部门改写查询，禁止跨部门查数。",
+    sqlRowScopeHint: "例如列名填 department、模板填 {{user.department}}，服务端会对被查询的每张表强制按当前员工部门改写过滤（参与查询的每张表均需包含该列），禁止跨部门查数。",
     sqlSafetyNote: "服务端强制开启 READ ONLY 事务、执行期强校验白名单表并拦截分号多语句与写/延时函数，仅暴露 sql_schema 与 sql_query 两个只读工具。",
     sqlSummaryDialect: "数据库类型",
     sqlSummarySchema: "Schema / 数据库名",
