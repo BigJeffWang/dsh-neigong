@@ -5,7 +5,7 @@
 如果你在 **内功台（DSH Neigong）** 中发现了安全漏洞，**请勿在公开 Issue 中披露细节**。
 
 请通过以下方式私下上报：
-- 在 GitHub 仓库的 **Security → Advisories → Report a vulnerability** 页面提交私密安全报告（`https://github.com/vibeinging/dsh-neigong/security/advisories/new`）。
+- 在 GitHub 仓库的 **Security → Advisories → Report a vulnerability** 页面提交私密安全报告（`https://github.com/neigong-ai/dsh-neigong/security/advisories/new`）。
 
 报告时建议包含：
 1. 影响组件（`platform/` 或 `agent/`）与版本号/提交哈希

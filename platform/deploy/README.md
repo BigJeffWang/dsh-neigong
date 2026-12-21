@@ -4,10 +4,10 @@ dsh-neigong 是一个文件：前端嵌在 Go 二进制里，同一个端口提�
 
 ## 快速在线部署（预构建 GHCR 镜像，30 秒启动）
 
-无需克隆仓库或本地编译，直接从 [GitHub Releases](https://github.com/vibeinging/dsh-neigong/releases/latest) 拉取独立部署包（自动拉取 `ghcr.io/vibeinging/dsh-neigong` 多架构镜像，支持 `linux/amd64` 与 `linux/arm64`）：
+无需克隆仓库或本地编译，直接从 [GitHub Releases](https://github.com/neigong-ai/dsh-neigong/releases/latest) 拉取独立部署包（自动拉取 `ghcr.io/vibeinging/dsh-neigong` 多架构镜像，支持 `linux/amd64` 与 `linux/arm64`）：
 
 ```bash
-curl -fsSL https://github.com/vibeinging/dsh-neigong/releases/latest/download/dsh-neigong-deploy-compose.tar.gz | tar xz
+curl -fsSL https://github.com/neigong-ai/dsh-neigong/releases/latest/download/dsh-neigong-deploy-compose.tar.gz | tar xz
 cd dsh-neigong-deploy
 ./install.sh pg        # dsh-neigong + PostgreSQL 容器（默认）
 ```

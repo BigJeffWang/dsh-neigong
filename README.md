@@ -11,11 +11,10 @@
 <p>
   <strong>简体中文</strong> ·
   <a href="README.en.md">English</a> ·
-  <a href="https://vibeinging.github.io/dsh-neigong/">项目官网</a> ·
-  <a href="https://vibeinging.github.io/dsh-neigong/enterprise/">企业定制</a> ·
+  <a href="https://neigong-ai.github.io/dsh-neigong/">项目官网</a> ·
   <a href="https://neigong.mediaprogram.cn">在线体验站</a> ·
   <a href="https://market.neigong.mediaprogram.cn">严选市场</a> ·
-  <a href="https://github.com/vibeinging/dsh-neigong/releases/latest">桌面端下载 (Mac / Win)</a> ·
+  <a href="https://github.com/neigong-ai/dsh-neigong/releases/latest">桌面端下载 (Mac / Win)</a> ·
   <a href="#桌面客户端样板间员工打开就能用">样板间实景</a> ·
   <a href="#接入原理6-个老接口如何-3-分钟长出-ai-工作台">接入原理</a> ·
   <a href="#安全体系数据出不去流程管得住">安全体系</a> ·
@@ -190,7 +189,7 @@
 
 ## 行业场景演示：不同公司装成不同 AI 系统
 
-同一套内功台底座像操作系统一样按需装配，直击各行业最头疼的 **5 分钟真实痛点**（可在[在线交互官网](https://vibeinging.github.io/dsh-neigong/)按公司类型点播高清视频）：
+同一套内功台底座像操作系统一样按需装配，直击各行业最头疼的 **5 分钟真实痛点**（可在[在线交互官网](https://neigong-ai.github.io/dsh-neigong/)按公司类型点播高清视频）：
 
 | 公司类型 | 核心痛点 | 真实场景演示（高清 MP4） |
 | --- | --- | --- |
@@ -208,7 +207,7 @@
 | 行业 / 专业领域 | 独立开源仓库（Apache-2.0） | 内功台原生应用插件 | 核心能力与安全边界 |
 | --- | --- | --- | --- |
 | **人力资源（HR）** | **[neigong-ai/neigong-hr](https://github.com/neigong-ai/neigong-hr)** | **[`@dsh-neigong/hr-app`](https://github.com/neigong-ai/neigong-hr/tree/main/neigong-app)**<br>（单插件双角色自适应） | 独立人事主库、4 专题多知识库（`全员可见` vs `仅 HR 内部可见`）、PII 脱敏、写前人工审批台与 **13 工具双通道 HR MCP**；全员自动呈现**新人入职通关清单 + 制度问答 + 在线办事**，HR 部门自动解锁**经营驾驶舱 + 脱敏花名册 + 审批台** |
-| **数据与知识库（BI / RAG）** | **[neigong-ai/neigong-data](https://github.com/neigong-ai/neigong-data)** | **[`@dsh-neigong/data-app`](platform/extensions/official/data-app/README.md)**<br>（智能问数台） | MDL/Vanna 只读 NL2SQL、6 级字段脱敏、多格式文档解析（PDF/Office 视觉页图 + 表格保留 + RRF 三路混合检索）与标准 Streamable HTTP MCP 发布 |
+| **数据与知识库（BI / RAG）** | **[neigong-ai/neigong-data](https://github.com/neigong-ai/neigong-data)** | **[`@dsh-neigong/data-app`](https://github.com/neigong-ai/neigong-data/blob/main/docs/05-MCP%E4%B8%8E%E5%86%85%E5%8A%9F%E5%8F%B0%E9%9B%86%E6%88%90.md)**<br>（智能问数台） | MDL/Vanna 只读 NL2SQL、6 级字段脱敏、多格式文档解析（PDF/Office 视觉页图 + 表格保留 + RRF 三路混合检索）与标准 Streamable HTTP MCP 发布 |
 
 ### 人力资源行业方案实景：[`NeiGong-HR`](https://github.com/neigong-ai/neigong-hr) × 内功台 `@dsh-neigong/hr-app`
 
@@ -401,7 +400,7 @@ flowchart LR
 **方式 A · Docker Compose 预构建镜像（推荐 · 30 秒启动，支持 `linux/amd64` & `linux/arm64`）**
 
 ```bash
-curl -fsSL https://github.com/vibeinging/dsh-neigong/releases/latest/download/dsh-neigong-deploy-compose.tar.gz | tar xz
+curl -fsSL https://github.com/neigong-ai/dsh-neigong/releases/latest/download/dsh-neigong-deploy-compose.tar.gz | tar xz
 cd dsh-neigong-deploy && ./install.sh pg
 ```
 
@@ -409,10 +408,10 @@ cd dsh-neigong-deploy && ./install.sh pg
 
 **方式 B · 预编译单文件 Go 二进制（零运行时依赖 · 适配纯离线内网 / systemd）**
 
-从 [GitHub Releases](https://github.com/vibeinging/dsh-neigong/releases/latest) 下载对应架构二进制（附 `SHA256SUMS.txt`）：
+从 [GitHub Releases](https://github.com/neigong-ai/dsh-neigong/releases/latest) 下载对应架构二进制（附 `SHA256SUMS.txt`）：
 
 ```bash
-curl -fsSL https://github.com/vibeinging/dsh-neigong/releases/latest/download/dsh-neigong-linux-amd64.tar.gz | tar xz
+curl -fsSL https://github.com/neigong-ai/dsh-neigong/releases/latest/download/dsh-neigong-linux-amd64.tar.gz | tar xz
 export DSH_NEIGONG_DSN='postgres://dsh_ent:password@127.0.0.1:5432/dsh_ent?sslmode=disable'
 export DSH_NEIGONG_SECRET_KEY="$(openssl rand -base64 32)"
 ./dsh-neigong
@@ -424,9 +423,9 @@ export DSH_NEIGONG_SECRET_KEY="$(openssl rand -base64 32)"
 
 | 平台 | 架构 | ✨ 预置体验版（体验码直连 6 大样板间） | 🏢 纯净企业标准版（自部署专用） |
 | --- | --- | --- | --- |
-| **macOS** | Apple Silicon (M1–M4) | [DSH-Neigong-Demo-mac-arm64.dmg](https://github.com/vibeinging/dsh-neigong/releases/latest/download/DSH-Neigong-Demo-mac-arm64.dmg) | [DSH-Neigong-mac-arm64.dmg](https://github.com/vibeinging/dsh-neigong/releases/latest/download/DSH-Neigong-mac-arm64.dmg) |
-| **macOS** | Intel (x86_64) | [DSH-Neigong-Demo-mac-x64.dmg](https://github.com/vibeinging/dsh-neigong/releases/latest/download/DSH-Neigong-Demo-mac-x64.dmg) | [DSH-Neigong-mac-x64.dmg](https://github.com/vibeinging/dsh-neigong/releases/latest/download/DSH-Neigong-mac-x64.dmg) |
-| **Windows** | x64 安装程序 | [DSH-Neigong-Demo-win-x64-setup.exe](https://github.com/vibeinging/dsh-neigong/releases/latest/download/DSH-Neigong-Demo-win-x64-setup.exe) | [DSH-Neigong-win-x64-setup.exe](https://github.com/vibeinging/dsh-neigong/releases/latest/download/DSH-Neigong-win-x64-setup.exe) |
+| **macOS** | Apple Silicon (M1–M4) | [DSH-Neigong-Demo-mac-arm64.dmg](https://github.com/neigong-ai/dsh-neigong/releases/latest/download/DSH-Neigong-Demo-mac-arm64.dmg) | [DSH-Neigong-mac-arm64.dmg](https://github.com/neigong-ai/dsh-neigong/releases/latest/download/DSH-Neigong-mac-arm64.dmg) |
+| **macOS** | Intel (x86_64) | [DSH-Neigong-Demo-mac-x64.dmg](https://github.com/neigong-ai/dsh-neigong/releases/latest/download/DSH-Neigong-Demo-mac-x64.dmg) | [DSH-Neigong-mac-x64.dmg](https://github.com/neigong-ai/dsh-neigong/releases/latest/download/DSH-Neigong-mac-x64.dmg) |
+| **Windows** | x64 安装程序 | [DSH-Neigong-Demo-win-x64-setup.exe](https://github.com/neigong-ai/dsh-neigong/releases/latest/download/DSH-Neigong-Demo-win-x64-setup.exe) | [DSH-Neigong-win-x64-setup.exe](https://github.com/neigong-ai/dsh-neigong/releases/latest/download/DSH-Neigong-win-x64-setup.exe) |
 
 - **✨ 预置体验版**：已内置体验站地址 `https://neigong.mediaprogram.cn`，打开即见专属体验码输入框与加群领码二维码，验证后直达新版首页工作台与 6 大实景样板间；随时可退出并切换至企业自部署服务端。
 - **🏢 纯净企业标准版**：零外部预设，首次启动由员工填写贵司内网地址或通过下方 `setup.sh` 接入。
@@ -473,7 +472,7 @@ curl -sSL http://<server>/setup.sh | sh
 | [neigong-market/](neigong-market/README.md) | 内功台严选市场（42 严选插件 · 4 行业包 · [在线站点](https://market.neigong.mediaprogram.cn)） | 只读 `/npm/` 协议、Format-1 `index.json`、SHA-256 报告 | [DSH Neigong (Apache-2.0+)](LICENSE) |
 | [integrations/](integrations/README.md) | 真实老系统保权验证中心（Redmine 6 · Gitea 1.22） | Docker Compose + 一键端到端保权脚本（`verify.mjs`） | [DSH Neigong (Apache-2.0+)](LICENSE) |
 | [压测与红队实测报告](docs/reports/2026-12-03_real-scenario-stress-test.md) | 6 大真实老系统与并发红队实测全记录 | 动态签名、RS256 `ee_jwt`、30 路并发与 `legacy-probe` | — |
-| [website/index.html](website/index.html) | 项目官网（3D 交互展台 + 8 集视频 · [在线访问](https://vibeinging.github.io/dsh-neigong/)） | 纯静态零外链 HTML/CSS/JS | [DSH Neigong (Apache-2.0+)](LICENSE) |
+| [website/index.html](website/index.html) | 项目官网（3D 交互展台 + 8 集视频 · [在线访问](https://neigong-ai.github.io/dsh-neigong/)） | 纯静态零外链 HTML/CSS/JS | [DSH Neigong (Apache-2.0+)](LICENSE) |
 | [deck/index.html](deck/index.html) | 产品汇报 Deck（13 页决策者视角 · 附 [PDF 版](deck/dsh-neigong-deck.pdf)） | 纯静态 HTML 幻灯片 | [DSH Neigong (Apache-2.0+)](LICENSE) |
 | [产品愿景](VISION.md) | 架构理念与演进方向 | 推理在端侧，治理在服务端 | — |
 | [部署指南](platform/deploy/README.md) | Docker / systemd / 纯离线交付 | 单文件二进制与内网部署说明 | — |
@@ -488,7 +487,7 @@ curl -sSL http://<server>/setup.sh | sh
 
 ## 微信交流与反馈联系
 
-如需获取桌面端体验口令，或沟通产品建议、Bug 反馈、私有化部署与企业 POC 定制交付，欢迎直接添加微信并备注 `内功台`（也可在 [GitHub Discussions](https://github.com/vibeinging/dsh-neigong/discussions) / [Issues](https://github.com/vibeinging/dsh-neigong/issues) 留言，或访问 [企业定制页](https://vibeinging.github.io/dsh-neigong/enterprise/)）：
+如需获取桌面端体验口令，或沟通产品建议、Bug 反馈、私有化部署与企业 POC 定制交付，欢迎直接添加微信并备注 `内功台`（也可在 [GitHub Discussions](https://github.com/neigong-ai/dsh-neigong/discussions) / [Issues](https://github.com/neigong-ai/dsh-neigong/issues) 留言）：
 
 <table>
   <tr>
