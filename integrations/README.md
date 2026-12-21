@@ -37,7 +37,7 @@
 | **[Redmine 6](./redmine/README.md)** | 传统工单 / OA / 项目管理 | **0 行** | ① MCP 服务扩展（`ee_jwt` → 三级对齐 → `X-Redmine-Switch-User`）<br/>② 个人 API Key（`user_secret`）<br/>③ OpenAPI + `ee_jwt` 透明代理 | [`redmine-adapter`](../platform/extensions/official/redmine-adapter)<br/>[`legacy-http-proxy`](../platform/extensions/official/legacy-http-proxy) | ✅ **12/12 通过**<br/>（`node integrations/redmine/verify.mjs`） |
 | **[Gitea 1.22](./gitea/README.md)** | 研发协作 / 代码与任务系统 | **0 行** | ① **入向**：Gitea 原生 OIDC IdP 登录配置验通<br/>② **出向**：OpenAPI + `ee_jwt` → `Sudo` 切人代理<br/>③ 个人 PAT（`user_secret`）直连 | [`legacy-http-proxy`](../platform/extensions/official/legacy-http-proxy)<br/>（`-lookup-mode=gitea`） | ✅ **10/10 通过**<br/>（`node integrations/gitea/verify.mjs`） |
 | **RuoYi（若依）** *(规划中)* | 国内政企主流 Java / Spring Boot 自研系统 | ~80 行 Spring Filter | `ee_jwt` 验签还原 Spring Security `LoginUser`，无缝继承 5 级 `@DataScope` | [`ee-jwt-adapter`](../platform/extensions/official/ee-jwt-adapter) | ⏳ 待补充 |
-| **EspoCRM** *(规划中)* | 开源企业 CRM（客户 / 商机） | 0 行 | `user_secret` / 代理映射，验证 Team/Own 行级与字段级脱敏 | `user_secret` / `legacy-http-proxy` | ⏳ 待补充 |
+| **[EspoCRM 9](./espocrm/README.md)** | 开源企业 CRM（客户 / 商机） | **0 行** | ① OpenAPI + `ee_jwt` → 动态注入员工 API User `X-Api-Key` 代理<br/>② 个人 `X-Api-Key`（`user_secret`）直连 | [`legacy-http-proxy`](../platform/extensions/official/legacy-http-proxy)<br/>（`-lookup-mode=espocrm`） | ✅ **12/12 通过**<br/>（`node integrations/espocrm/verify.mjs`） |
 
 ---
 

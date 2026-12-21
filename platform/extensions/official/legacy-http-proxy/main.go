@@ -28,6 +28,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"path"
 	"strings"
 	"sync"
 	"time"
@@ -199,6 +200,15 @@ type giteaUserEntry struct {
 	ProhibitLogin bool   `json:"prohibit_login"`
 }
 
+type espocrmUserEntry struct {
+	ID           string `json:"id"`
+	UserName     string `json:"userName"`
+	EmailAddress string `json:"emailAddress"`
+	IsActive     bool   `json:"isActive"`
+	Type         string `json:"type"`
+	APIKey       string `json:"apiKey"`
+}
+
 type legacyProxy struct {
 	cfg   proxyConfig
 	ks    *jwksCache
@@ -210,6 +220,7 @@ type legacyProxy struct {
 
 type cachedEntry struct {
 	login   string
+	secret  string
 	active  bool
 	expires time.Time
 }
@@ -231,6 +242,17 @@ func newLegacyProxy(cfg proxyConfig) *legacyProxy {
 				"/api/v1/admin/",
 				"/api/v1/users/",
 			}
+		case "espocrm":
+			cfg.BlockedPaths = []string{
+				"/api/v1/user",
+				"/api/v1/role",
+				"/api/v1/team",
+				"/api/v1/admin",
+				"/api/v1/settings",
+				"/api/v1/authtoken",
+				"/api/v1/authlogrecord",
+				"/api/v1/actionhistoryrecord",
+			}
 		}
 	}
 	p := &legacyProxy{
@@ -249,9 +271,9 @@ func newLegacyProxy(cfg proxyConfig) *legacyProxy {
 	return p
 }
 
-func (p *legacyProxy) resolveLegacyUser(ctx context.Context, c *jwtClaims) (string, error) {
+func (p *legacyProxy) resolveLegacyUser(ctx context.Context, c *jwtClaims) (string, string, error) {
 	if c.System {
-		return "", errors.New("系统令牌不允许访问业务数据接口")
+		return "", "", errors.New("系统令牌不允许访问业务数据接口")
 	}
 
 	// Tier 1：显式映射表（idp_sub > sub > preferred_username > email）
@@ -271,60 +293,85 @@ func (p *legacyProxy) resolveLegacyUser(ctx context.Context, c *jwtClaims) (stri
 	case "redmine":
 		if mapped != "" {
 			if err := p.verifyRedmineActive(ctx, mapped); err != nil {
-				return "", err
+				return "", "", err
 			}
-			return mapped, nil
+			return mapped, "", nil
 		}
 		if email := strings.ToLower(strings.TrimSpace(c.Email)); email != "" {
 			login, err := p.lookupRedmineByEmail(ctx, email)
 			if err != nil {
-				return "", err
+				return "", "", err
 			}
 			if login != "" {
-				return login, nil
+				return login, "", nil
 			}
 		}
 		if p.cfg.AllowUsernameMatch && strings.TrimSpace(c.Username) != "" {
 			u := strings.TrimSpace(c.Username)
 			if err := p.verifyRedmineActive(ctx, u); err != nil {
-				return "", err
+				return "", "", err
 			}
-			return u, nil
+			return u, "", nil
 		}
-		return "", fmt.Errorf("账号 %q 未在 Redmine 中找到匹配用户", c.Username)
+		return "", "", fmt.Errorf("账号 %q 未在 Redmine 中找到匹配用户", c.Username)
 	case "gitea":
 		if mapped != "" {
 			if err := p.verifyGiteaActive(ctx, mapped); err != nil {
-				return "", err
+				return "", "", err
 			}
-			return mapped, nil
+			return mapped, "", nil
 		}
 		if email := strings.ToLower(strings.TrimSpace(c.Email)); email != "" {
 			login, err := p.lookupGiteaByEmail(ctx, email)
 			if err != nil {
-				return "", err
+				return "", "", err
 			}
 			if login != "" {
-				return login, nil
+				return login, "", nil
 			}
 		}
 		if p.cfg.AllowUsernameMatch && strings.TrimSpace(c.Username) != "" {
 			u := strings.TrimSpace(c.Username)
 			if err := p.verifyGiteaActive(ctx, u); err != nil {
-				return "", err
+				return "", "", err
 			}
-			return u, nil
+			return u, "", nil
 		}
-		return "", fmt.Errorf("账号 %q 未在 Gitea 中找到匹配用户", c.Username)
+		return "", "", fmt.Errorf("账号 %q 未在 Gitea 中找到匹配用户", c.Username)
+	case "espocrm":
+		if mapped != "" {
+			login, apiKey, err := p.verifyEspoCRMActive(ctx, mapped)
+			if err != nil {
+				return "", "", err
+			}
+			return login, apiKey, nil
+		}
+		if email := strings.ToLower(strings.TrimSpace(c.Email)); email != "" {
+			login, apiKey, err := p.lookupEspoCRMByEmail(ctx, email)
+			if err != nil {
+				return "", "", err
+			}
+			if login != "" {
+				return login, apiKey, nil
+			}
+		}
+		if p.cfg.AllowUsernameMatch && strings.TrimSpace(c.Username) != "" {
+			login, apiKey, err := p.verifyEspoCRMActive(ctx, strings.TrimSpace(c.Username))
+			if err != nil {
+				return "", "", err
+			}
+			return login, apiKey, nil
+		}
+		return "", "", fmt.Errorf("账号 %q 未在 EspoCRM 中找到匹配用户", c.Username)
 	default:
 		// 通用静态映射模式（不依赖特定上游用户查询 API）
 		if mapped != "" {
-			return mapped, nil
+			return mapped, "", nil
 		}
 		if p.cfg.AllowUsernameMatch && strings.TrimSpace(c.Username) != "" {
-			return strings.TrimSpace(c.Username), nil
+			return strings.TrimSpace(c.Username), "", nil
 		}
-		return "", fmt.Errorf("账号 %q 未配置老系统身份映射", c.Username)
+		return "", "", fmt.Errorf("账号 %q 未配置老系统身份映射", c.Username)
 	}
 }
 
@@ -558,6 +605,151 @@ func (p *legacyProxy) lookupGiteaByEmail(ctx context.Context, email string) (str
 	return u.name(), nil
 }
 
+func (p *legacyProxy) espocrmUsers(ctx context.Context) ([]espocrmUserEntry, error) {
+	base := strings.TrimRight(p.cfg.Upstream.String(), "/")
+	var all []espocrmUserEntry
+	for offset := 0; offset < 2000; offset += 200 {
+		u := fmt.Sprintf("%s/api/v1/User?maxSize=200&offset=%d", base, offset)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Accept", "application/json")
+		if p.cfg.UpstreamAuthHeader != "" && p.cfg.UpstreamAuthValue != "" {
+			req.Header.Set(p.cfg.UpstreamAuthHeader, p.cfg.UpstreamAuthValue)
+		}
+		resp, err := p.hc.Do(req)
+		if err != nil {
+			return nil, fmt.Errorf("查询 EspoCRM 用户失败：%w", err)
+		}
+		var doc struct {
+			List []espocrmUserEntry `json:"list"`
+		}
+		decErr := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&doc)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("查询 EspoCRM 用户返回 HTTP %d", resp.StatusCode)
+		}
+		if decErr != nil {
+			return nil, decErr
+		}
+		all = append(all, doc.List...)
+		if len(doc.List) < 200 {
+			break
+		}
+	}
+	return all, nil
+}
+
+func (p *legacyProxy) espocrmUserByID(ctx context.Context, id string) (*espocrmUserEntry, error) {
+	base := strings.TrimRight(p.cfg.Upstream.String(), "/")
+	u := base + "/api/v1/User/" + url.PathEscape(id)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/json")
+	if p.cfg.UpstreamAuthHeader != "" && p.cfg.UpstreamAuthValue != "" {
+		req.Header.Set(p.cfg.UpstreamAuthHeader, p.cfg.UpstreamAuthValue)
+	}
+	resp, err := p.hc.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("查询 EspoCRM 用户详情失败：%w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("查询 EspoCRM 用户详情返回 HTTP %d", resp.StatusCode)
+	}
+	var entry espocrmUserEntry
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&entry); err != nil {
+		return nil, err
+	}
+	return &entry, nil
+}
+
+func (p *legacyProxy) espocrmDetail(ctx context.Context, found *espocrmUserEntry, cacheKey string) (string, string, error) {
+	detail, err := p.espocrmUserByID(ctx, found.ID)
+	if err != nil {
+		return "", "", err
+	}
+	apiKey := strings.TrimSpace(detail.APIKey)
+	active := detail.IsActive && apiKey != ""
+	if p.cfg.CacheTTL > 0 {
+		p.mu.Lock()
+		p.cache[cacheKey] = cachedEntry{login: detail.UserName, secret: apiKey, active: active, expires: time.Now().Add(p.cfg.CacheTTL)}
+		p.mu.Unlock()
+	}
+	if !detail.IsActive {
+		return "", "", fmt.Errorf("EspoCRM 账号 %q 已停用", detail.UserName)
+	}
+	if apiKey == "" {
+		return "", "", fmt.Errorf("EspoCRM 账号 %q 未配置 apiKey", detail.UserName)
+	}
+	return detail.UserName, apiKey, nil
+}
+
+func (p *legacyProxy) verifyEspoCRMActive(ctx context.Context, username string) (string, string, error) {
+	key := "espocrm:user:" + strings.ToLower(username)
+	if p.cfg.CacheTTL > 0 {
+		p.mu.Lock()
+		if ce, ok := p.cache[key]; ok && time.Now().Before(ce.expires) {
+			p.mu.Unlock()
+			if !ce.active || ce.secret == "" {
+				return "", "", fmt.Errorf("EspoCRM 账号 %q 已停用或未配置 apiKey", username)
+			}
+			return ce.login, ce.secret, nil
+		}
+		p.mu.Unlock()
+	}
+	users, err := p.espocrmUsers(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	var found *espocrmUserEntry
+	for i := range users {
+		if strings.EqualFold(strings.TrimSpace(users[i].UserName), username) {
+			found = &users[i]
+			break
+		}
+	}
+	if found == nil {
+		return "", "", fmt.Errorf("映射的 EspoCRM 账号 %q 不存在", username)
+	}
+	return p.espocrmDetail(ctx, found, key)
+}
+
+func (p *legacyProxy) lookupEspoCRMByEmail(ctx context.Context, email string) (string, string, error) {
+	key := "espocrm:email:" + email
+	if p.cfg.CacheTTL > 0 {
+		p.mu.Lock()
+		if ce, ok := p.cache[key]; ok && time.Now().Before(ce.expires) {
+			p.mu.Unlock()
+			if !ce.active || ce.secret == "" {
+				return "", "", fmt.Errorf("邮箱 %q 对应的 EspoCRM 账号已停用或未配置 apiKey", email)
+			}
+			return ce.login, ce.secret, nil
+		}
+		p.mu.Unlock()
+	}
+	users, err := p.espocrmUsers(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	var matched []espocrmUserEntry
+	for _, u := range users {
+		if strings.EqualFold(strings.TrimSpace(u.EmailAddress), email) {
+			matched = append(matched, u)
+		}
+	}
+	if len(matched) == 0 {
+		return "", "", nil
+	}
+	if len(matched) > 1 {
+		return "", "", fmt.Errorf("邮箱 %q 在 EspoCRM 中匹配到多个账号，已拒绝访问", email)
+	}
+	return p.espocrmDetail(ctx, &matched[0], key)
+}
+
 func (p *legacyProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Path == "/healthz" {
 		w.Header().Set("Content-Type", "application/json")
@@ -569,8 +761,13 @@ func (p *legacyProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write(p.cfg.OpenAPIBytes)
 		return
 	}
+	cleanPath := strings.ToLower(path.Clean("/" + r.URL.Path))
+	if strings.HasSuffix(r.URL.Path, "/") && !strings.HasSuffix(cleanPath, "/") {
+		cleanPath += "/"
+	}
 	for _, prefix := range p.cfg.BlockedPaths {
-		if strings.HasPrefix(r.URL.Path, prefix) {
+		lowPrefix := strings.ToLower(prefix)
+		if strings.HasPrefix(cleanPath, lowPrefix) || (strings.HasSuffix(lowPrefix, "/") && cleanPath == strings.TrimSuffix(lowPrefix, "/")) {
 			writeProxyErr(w, http.StatusForbidden, "出于安全策略，代理禁止访问敏感凭据端点："+prefix)
 			return
 		}
@@ -595,7 +792,7 @@ func (p *legacyProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		writeProxyErr(w, http.StatusUnauthorized, "ee_jwt 验签失败："+err.Error())
 		return
 	}
-	legacyUser, err := p.resolveLegacyUser(r.Context(), claims)
+	legacyUser, legacySecret, err := p.resolveLegacyUser(r.Context(), claims)
 	if err != nil {
 		writeProxyErr(w, http.StatusForbidden, "老系统身份对齐失败："+err.Error())
 		return
@@ -610,15 +807,22 @@ func (p *legacyProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	r2.Header.Del("X-Redmine-API-Key")
 	r2.Header.Del("X-Redmine-Switch-User")
 	r2.Header.Del("Sudo")
+	r2.Header.Del("X-Api-Key")
+	r2.Header.Del("Espo-Authorization")
+	r2.Header.Del("X-Hmac-Authorization")
 	if p.cfg.UpstreamAuthHeader != "" {
 		r2.Header.Del(p.cfg.UpstreamAuthHeader)
 	}
 	r2.Header.Del(p.cfg.ImpersonateHeader)
 
-	if p.cfg.UpstreamAuthHeader != "" && p.cfg.UpstreamAuthValue != "" {
-		r2.Header.Set(p.cfg.UpstreamAuthHeader, p.cfg.UpstreamAuthValue)
+	if p.cfg.LookupMode == "espocrm" {
+		r2.Header.Set(p.cfg.ImpersonateHeader, legacySecret)
+	} else {
+		if p.cfg.UpstreamAuthHeader != "" && p.cfg.UpstreamAuthValue != "" {
+			r2.Header.Set(p.cfg.UpstreamAuthHeader, p.cfg.UpstreamAuthValue)
+		}
+		r2.Header.Set(p.cfg.ImpersonateHeader, legacyUser)
 	}
-	r2.Header.Set(p.cfg.ImpersonateHeader, legacyUser)
 
 	p.rev.ServeHTTP(w, r2)
 }
@@ -666,11 +870,21 @@ func main() {
 	authValue := flag.String("upstream-auth-value", os.Getenv("LEGACY_UPSTREAM_AUTH_VALUE"), "发往老系统的服务凭据值（建议走环境变量 LEGACY_UPSTREAM_AUTH_VALUE）")
 	impHeader := flag.String("impersonate-header", "X-Redmine-Switch-User", "老系统用户切换请求头（如 X-Redmine-Switch-User / Sudo / X-Legacy-User）")
 	userMapRaw := flag.String("user-map", "", "JSON 映射表或 @文件路径")
-	lookupMode := flag.String("lookup-mode", "redmine", "上游查询模式：redmine | gitea | none")
+	lookupMode := flag.String("lookup-mode", "redmine", "上游查询模式：redmine | gitea | espocrm | none")
 	allowName := flag.Bool("allow-username-match", false, "是否允许同名兜底（默认关闭）")
 	openapiFile := flag.String("openapi-file", "", "可选 OpenAPI JSON 文件路径，挂载在 /openapi.json")
 	cacheSec := flag.Int("cache-seconds", 15, "身份状态缓存秒数（0 表示不缓存）")
 	flag.Parse()
+
+	impSet := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "impersonate-header" {
+			impSet = true
+		}
+	})
+	if *lookupMode == "espocrm" && !impSet {
+		*impHeader = "X-Api-Key"
+	}
 
 	if *upstream == "" || *issuer == "" || *audience == "" || *impHeader == "" {
 		log.Fatal("必填参数：-upstream, -issuer, -audience, -impersonate-header")
