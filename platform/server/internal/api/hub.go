@@ -137,6 +137,7 @@ type connSQL struct {
 	MaxRows        int      `json:"max_rows,omitempty"`
 	RowScopeColumn string   `json:"row_scope_column,omitempty"`
 	RowScopeVar    string   `json:"row_scope_var,omitempty"`
+	RowScopeTables []string `json:"row_scope_tables,omitempty"`
 }
 
 func limitRunes(s string, n int) bool { return len([]rune(s)) <= n }
@@ -670,8 +671,31 @@ func validateSQLSpec(sp *assetSpec) string {
 		if len(sp.SQL.RowScopeVar) > 120 {
 			return "行级权限变量模板过长"
 		}
+		if len(sp.SQL.RowScopeTables) > 100 {
+			return "行级隔离表名最多 100 个"
+		}
+		cleanedScopeTables := make([]string, 0, len(sp.SQL.RowScopeTables))
+		scopeSeen := make(map[string]bool, len(sp.SQL.RowScopeTables))
+		for _, raw := range sp.SQL.RowScopeTables {
+			tbl := strings.TrimSpace(raw)
+			if tbl == "" {
+				continue
+			}
+			if !sqlconn.ValidateIdentifier(tbl) {
+				return fmt.Sprintf("行级隔离表名 %q 不合法，只能包含字母、数字和下划线", tbl)
+			}
+			if len(sp.SQL.AllowedTables) > 0 && !seen[tbl] {
+				return fmt.Sprintf("行级隔离表 %q 必须在允许查询的白名单中", tbl)
+			}
+			if !scopeSeen[tbl] {
+				scopeSeen[tbl] = true
+				cleanedScopeTables = append(cleanedScopeTables, tbl)
+			}
+		}
+		sp.SQL.RowScopeTables = cleanedScopeTables
 	} else {
 		sp.SQL.RowScopeVar = ""
+		sp.SQL.RowScopeTables = nil
 	}
 	return ""
 }

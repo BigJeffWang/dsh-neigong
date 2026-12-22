@@ -11,10 +11,30 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-sql-driver/mysql"
 )
+
+const mysqlCtxDialNet = "sqlconn_dial"
+
+type mysqlDialFuncKey struct{}
+
+var (
+	mysqlFlavorMu    sync.RWMutex
+	mysqlFlavorCache = map[string]bool{}
+)
+
+func init() {
+	mysql.RegisterDialContext(mysqlCtxDialNet, func(ctx context.Context, addr string) (net.Conn, error) {
+		fn, ok := ctx.Value(mysqlDialFuncKey{}).(func(context.Context, string, string) (net.Conn, error))
+		if !ok || fn == nil {
+			return nil, errors.New("MySQL 受控拨号器缺少上下文")
+		}
+		return fn(ctx, "tcp", addr)
+	})
+}
 
 func ParseMySQLDSN(raw string, timeoutSec int) (*mysql.Config, error) {
 	return normalizeMySQLDSN(raw, timeoutSec)
@@ -83,15 +103,32 @@ func normalizeMySQLDSN(raw string, timeoutSec int) (*mysql.Config, error) {
 			}
 			cfg.Loc = loc
 		}
-		if pubKey := strings.TrimSpace(q.Get("serverPubKey")); pubKey != "" {
-			cfg.ServerPubKey = pubKey
-		}
 	} else {
 		var err error
 		cfg, err = mysql.ParseDSN(trimmed)
 		if err != nil {
 			return nil, errors.New("MySQL DSN 格式不合法")
 		}
+	}
+
+	if cfg.Net == "" {
+		cfg.Net = "tcp"
+	}
+	switch strings.ToLower(cfg.Net) {
+	case "tcp", "tcp4", "tcp6":
+		cfg.Net = "tcp"
+	default:
+		return nil, fmt.Errorf("MySQL 只读连接仅支持 TCP 网络（不允许 %q）", cfg.Net)
+	}
+	host, port, err := net.SplitHostPort(cfg.Addr)
+	if err != nil || strings.TrimSpace(host) == "" || strings.TrimSpace(port) == "" {
+		return nil, errors.New("MySQL DSN 缺少有效的主机与端口地址")
+	}
+	cfg.ServerPubKey = ""
+	switch cfg.TLSConfig {
+	case "", "false", "true", "skip-verify", "preferred":
+	default:
+		return nil, fmt.Errorf("不支持的 MySQL tls 配置值：%q", cfg.TLSConfig)
 	}
 
 	timeout := time.Duration(timeoutSec) * time.Second
@@ -109,10 +146,13 @@ func normalizeMySQLDSN(raw string, timeoutSec int) (*mysql.Config, error) {
 	return cfg, nil
 }
 
-func openMySQLConn(ctx context.Context, mcfg *mysql.Config, schema string, timeoutSec int) (*sql.DB, *sql.Conn, error) {
+func openMySQLConn(ctx context.Context, mcfg *mysql.Config, schema string, timeoutSec int, dialFunc func(context.Context, string, string) (net.Conn, error)) (*sql.DB, *sql.Conn, error) {
 	connCfg := mcfg.Clone()
 	if s := strings.TrimSpace(schema); s != "" {
 		connCfg.DBName = s
+	}
+	if dialFunc != nil {
+		connCfg.Net = mysqlCtxDialNet
 	}
 	connector, err := mysql.NewConnector(connCfg)
 	if err != nil {
@@ -124,6 +164,9 @@ func openMySQLConn(ctx context.Context, mcfg *mysql.Config, schema string, timeo
 
 	cCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutSec)*time.Second)
 	defer cancel()
+	if dialFunc != nil {
+		cCtx = context.WithValue(cCtx, mysqlDialFuncKey{}, dialFunc)
+	}
 	conn, err := db.Conn(cCtx)
 	if err != nil {
 		_ = db.Close()
@@ -132,13 +175,51 @@ func openMySQLConn(ctx context.Context, mcfg *mysql.Config, schema string, timeo
 	return db, conn, nil
 }
 
-func applyMySQLSessionTimeout(ctx context.Context, conn *sql.Conn, timeoutSec int) {
-	var ver string
-	if err := conn.QueryRowContext(ctx, "SELECT VERSION()").Scan(&ver); err == nil && strings.Contains(strings.ToLower(ver), "mariadb") {
-		_, _ = conn.ExecContext(ctx, fmt.Sprintf("SET SESSION max_statement_time = %d", timeoutSec))
-		return
+func cachedMySQLFlavor(addr string) (isMaria bool, ok bool) {
+	mysqlFlavorMu.RLock()
+	isMaria, ok = mysqlFlavorCache[addr]
+	mysqlFlavorMu.RUnlock()
+	return isMaria, ok
+}
+
+func setMySQLFlavorCache(addr string, isMaria bool) {
+	mysqlFlavorMu.Lock()
+	if len(mysqlFlavorCache) >= 256 {
+		clear(mysqlFlavorCache)
 	}
-	_, _ = conn.ExecContext(ctx, fmt.Sprintf("SET SESSION max_execution_time = %d", timeoutSec*1000))
+	mysqlFlavorCache[addr] = isMaria
+	mysqlFlavorMu.Unlock()
+}
+
+func deleteMySQLFlavorCache(addr string) {
+	mysqlFlavorMu.Lock()
+	delete(mysqlFlavorCache, addr)
+	mysqlFlavorMu.Unlock()
+}
+
+func execMySQLTimeoutStmt(ctx context.Context, conn *sql.Conn, isMaria bool, timeoutSec int) error {
+	if isMaria {
+		_, err := conn.ExecContext(ctx, fmt.Sprintf("SET SESSION max_statement_time = %d", timeoutSec))
+		return err
+	}
+	_, err := conn.ExecContext(ctx, fmt.Sprintf("SET SESSION max_execution_time = %d", timeoutSec*1000))
+	return err
+}
+
+func applyMySQLSessionTimeout(ctx context.Context, conn *sql.Conn, addr string, timeoutSec int) {
+	if isMaria, ok := cachedMySQLFlavor(addr); ok {
+		if err := execMySQLTimeoutStmt(ctx, conn, isMaria, timeoutSec); err == nil {
+			return
+		}
+		deleteMySQLFlavorCache(addr)
+	}
+	var ver string
+	isMaria := false
+	if err := conn.QueryRowContext(ctx, "SELECT VERSION()").Scan(&ver); err == nil {
+		isMaria = strings.Contains(strings.ToLower(ver), "mariadb")
+		setMySQLFlavorCache(addr, isMaria)
+	}
+	_ = execMySQLTimeoutStmt(ctx, conn, isMaria, timeoutSec)
 }
 
 func resolveMySQLSchema(ctx context.Context, conn *sql.Conn, cfgSchema string, dsnDB string) (string, error) {
@@ -166,7 +247,7 @@ func introspectMySQLSchema(ctx context.Context, dsn string, cfg Config) (*Schema
 	if err != nil {
 		return nil, err
 	}
-	db, conn, err := openMySQLConn(ctx, mcfg, cfg.Schema, cfg.TimeoutSec)
+	db, conn, err := openMySQLConn(ctx, mcfg, cfg.Schema, cfg.TimeoutSec, cfg.DialFunc)
 	if err != nil {
 		return nil, err
 	}
@@ -182,7 +263,7 @@ func introspectMySQLSchema(ctx context.Context, dsn string, cfg Config) (*Schema
 	if err != nil {
 		return nil, err
 	}
-	applyMySQLSessionTimeout(qCtx, conn, cfg.TimeoutSec)
+	applyMySQLSessionTimeout(qCtx, conn, mcfg.Addr, cfg.TimeoutSec)
 
 	tx, err := conn.BeginTx(qCtx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
@@ -302,10 +383,11 @@ func executeMySQLReadOnlyQuery(ctx context.Context, dsn string, cfg Config, rawQ
 
 	var (
 		cleanQuery string
+		tokens     []sqlToken
 		spans      []baseTableSpan
 	)
 	if validateCfg.Schema != "" {
-		cleanQuery, spans, err = validateAndExtractTables(rawQuery, validateCfg)
+		cleanQuery, tokens, spans, err = validateAndExtractTables(rawQuery, validateCfg)
 		if err != nil {
 			return nil, err
 		}
@@ -315,7 +397,7 @@ func executeMySQLReadOnlyQuery(ctx context.Context, dsn string, cfg Config, rawQ
 		}
 	}
 
-	db, conn, err := openMySQLConn(ctx, mcfg, validateCfg.Schema, cfg.TimeoutSec)
+	db, conn, err := openMySQLConn(ctx, mcfg, validateCfg.Schema, cfg.TimeoutSec, cfg.DialFunc)
 	if err != nil {
 		return nil, err
 	}
@@ -333,13 +415,13 @@ func executeMySQLReadOnlyQuery(ctx context.Context, dsn string, cfg Config, rawQ
 			return nil, serr
 		}
 		validateCfg.Schema = schema
-		cleanQuery, spans, err = validateAndExtractTables(rawQuery, validateCfg)
+		cleanQuery, tokens, spans, err = validateAndExtractTables(rawQuery, validateCfg)
 		if err != nil {
 			return nil, err
 		}
 	}
 
-	applyMySQLSessionTimeout(qCtx, conn, cfg.TimeoutSec)
+	applyMySQLSessionTimeout(qCtx, conn, mcfg.Addr, cfg.TimeoutSec)
 
 	tx, err := conn.BeginTx(qCtx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
@@ -347,8 +429,8 @@ func executeMySQLReadOnlyQuery(ctx context.Context, dsn string, cfg Config, rawQ
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	rewritten, scopeCount := rewriteQueryWithRowScope(cleanQuery, spans, DialectMySQL, cfg.RowScopeColumn)
-	wrapped := fmt.Sprintf("SELECT * FROM (%s) AS _ng_sub LIMIT %d", rewritten, cfg.MaxRows+1)
+	rewritten, scopeCount := rewriteQuery(cleanQuery, tokens, spans, validateCfg)
+	wrapped := applyMaxRowsLimit(rewritten, DialectMySQL, cfg.MaxRows+1)
 	var args []any
 	if scopeCount > 0 {
 		args = make([]any, scopeCount)
@@ -364,10 +446,11 @@ func executeMySQLReadOnlyQuery(ctx context.Context, dsn string, cfg Config, rawQ
 	}
 	defer rows.Close()
 
-	cols, err := rows.Columns()
+	rawCols, err := rows.Columns()
 	if err != nil {
 		return nil, err
 	}
+	cols := dedupeColumnNames(rawCols)
 	colTypes, _ := rows.ColumnTypes()
 
 	outRows := make([]map[string]any, 0)

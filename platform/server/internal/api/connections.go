@@ -559,7 +559,7 @@ func (s *Server) validateToolArgs(ctx context.Context, a *store.Asset, t *store.
 		}
 		if t.Name == "sql_query" {
 			q, _ := m["query"].(string)
-			cfg := sqlConfigFromSpec(sp, "")
+			cfg := s.sqlConfigFromSpec(sp, "")
 			if cfg.Dialect == sqlconn.DialectMySQL && cfg.Schema == "" {
 				if dsn, derr := s.connSecret(ctx, a.ID, sp, nil); derr == nil && dsn != "" {
 					cfg.Schema = sqlconn.ExtractMySQLDBName(dsn)
@@ -732,18 +732,13 @@ func (s *Server) doConnectionCall(ctx context.Context, a *store.Asset, t *store.
 		}
 		var scopeVal string
 		if sp.SQL != nil && sp.SQL.RowScopeColumn != "" {
-			tpl := sp.SQL.RowScopeVar
-			if tpl == "" {
-				tpl = "{{user.department}}"
-			}
-			vars := sign.Vars{User: uv, Session: sessionOf(v), StrictUserVars: v.user != nil}
-			scopeVal, err = sign.Render(tpl, vars)
+			scopeVal, err = renderSQLRowScopeFromVars(sp, v, uv)
 			if err != nil {
 				return nil, mode, ext, err
 			}
 			mode = "sql_row_scope"
 		}
-		cfg := sqlConfigFromSpec(sp, scopeVal)
+		cfg := s.sqlConfigFromSpec(sp, scopeVal)
 		switch t.Name {
 		case "sql_schema":
 			info, err := sqlconn.IntrospectSchema(ctx, dsn, cfg)
@@ -993,7 +988,7 @@ func (s *Server) handleConnTest(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": msg, "latency_ms": time.Since(start).Milliseconds()})
 			return
 		}
-		info, serr := sqlconn.IntrospectSchema(ctx, dsn, sqlConfigFromSpec(sp, ""))
+		info, serr := sqlconn.IntrospectSchema(ctx, dsn, s.sqlConfigFromSpec(sp, ""))
 		if serr != nil {
 			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "error": serr.Error(), "latency_ms": time.Since(start).Milliseconds()})
 			return
@@ -1048,10 +1043,45 @@ func sqlDialectLabel(dialect string) string {
 	return "PostgreSQL"
 }
 
-func sqlConfigFromSpec(sp *assetSpec, rowScopeVal string) sqlconn.Config {
+func renderSQLRowScopeFromVars(sp *assetSpec, v viewer, uv map[string]string) (string, error) {
+	if sp == nil || sp.SQL == nil || sp.SQL.RowScopeColumn == "" {
+		return "", nil
+	}
+	tpl := sp.SQL.RowScopeVar
+	if tpl == "" {
+		tpl = "{{user.department}}"
+	}
+	return sign.Render(tpl, sign.Vars{User: uv, Session: sessionOf(v), StrictUserVars: v.user != nil})
+}
+
+func (s *Server) renderSQLRowScopeValue(ctx context.Context, a *store.Asset, sp *assetSpec, v viewer) (string, error) {
+	if sp == nil || sp.SQL == nil || sp.SQL.RowScopeColumn == "" {
+		return "", nil
+	}
+	uv, _, err := s.resolveUserVars(ctx, a, sp, v)
+	if err != nil {
+		return "", err
+	}
+	return renderSQLRowScopeFromVars(sp, v, uv)
+}
+
+func (s *Server) sqlDialFunc() func(ctx context.Context, network, addr string) (net.Conn, error) {
+	if s.opts.DemoSite != nil {
+		return s.opts.DemoSite.sqlDialContext()
+	}
+	if s.upstream != nil {
+		if tr, ok := s.upstream.Transport.(*http.Transport); ok && tr != nil && tr.DialContext != nil {
+			return tr.DialContext
+		}
+	}
+	return nil
+}
+
+func (s *Server) sqlConfigFromSpec(sp *assetSpec, rowScopeVal string) sqlconn.Config {
 	cfg := sqlconn.Config{
 		Dialect:       sqlconn.DialectPostgres,
 		RowScopeValue: rowScopeVal,
+		DialFunc:      s.sqlDialFunc(),
 	}
 	if sp != nil {
 		cfg.TimeoutSec = sp.TimeoutSec
@@ -1063,6 +1093,7 @@ func sqlConfigFromSpec(sp *assetSpec, rowScopeVal string) sqlconn.Config {
 			cfg.AllowedTables = sp.SQL.AllowedTables
 			cfg.MaxRows = sp.SQL.MaxRows
 			cfg.RowScopeColumn = sp.SQL.RowScopeColumn
+			cfg.RowScopeTables = sp.SQL.RowScopeTables
 		}
 	}
 	if cfg.Dialect != sqlconn.DialectMySQL && cfg.Schema == "" {

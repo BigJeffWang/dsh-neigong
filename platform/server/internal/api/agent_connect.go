@@ -56,7 +56,7 @@ func (s *Server) handleConnectReplay(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, "受控只读 SQL 连接需要在 secret 中传入只读数据库 DSN（postgres://... 或 mysql://...）")
 			return
 		}
-		cfg := sqlConfigFromSpec(&sp, "")
+		cfg := s.sqlConfigFromSpec(&sp, "")
 		info, err := sqlconn.IntrospectSchema(r.Context(), dsn, cfg)
 		if err != nil {
 			writeJSON(w, http.StatusOK, map[string]any{
@@ -77,6 +77,17 @@ func (s *Server) handleConnectReplay(w http.ResponseWriter, r *http.Request) {
 			sampleQuery = strings.TrimSpace(req.Sample.Query)
 		}
 		if sampleQuery != "" {
+			if sp.SQL != nil && sp.SQL.RowScopeColumn != "" {
+				scopeVal, serr := s.renderSQLRowScopeValue(r.Context(), &store.Asset{Kind: store.KindConnection}, &sp, v)
+				if serr != nil {
+					resp["ok"] = false
+					resp["error"] = serr.Error()
+					resp["hint"] = "连接通了，但无法解析当前用户的行级隔离归属值：" + serr.Error()
+					writeJSON(w, http.StatusOK, resp)
+					return
+				}
+				cfg.RowScopeValue = scopeVal
+			}
 			res, qerr := sqlconn.ExecuteReadOnlyQuery(r.Context(), dsn, cfg, sampleQuery)
 			if qerr != nil {
 				resp["ok"] = false

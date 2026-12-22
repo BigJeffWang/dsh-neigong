@@ -157,6 +157,24 @@ func TestSQLConnectionEndToEndAndRowIsolation(t *testing.T) {
 	if !rpc.Result.IsError || strings.Contains(string(body), "999999") {
 		t.Fatalf("expected disallowed table query to fail, got: %s", body)
 	}
+
+	// ent_connect replay with row_scope_column + sample query must render caller's row_scope_var and isolate rows.
+	_, err = f.st.DB().ExecContext(context.Background(), `UPDATE users SET department = '采购部' WHERE username = 'admin'`)
+	if err != nil {
+		t.Fatalf("set admin department: %v", err)
+	}
+	code, body = admin.do("POST", "/api/me/connections/replay", map[string]any{
+		"spec":   sqlSpec,
+		"secret": dsn,
+		"sample": map[string]any{
+			"body": "SELECT po_no, department, amount_yuan FROM legacy_po_view ORDER BY id",
+		},
+	}, nil)
+	expect(t, "replay 带行级隔离的 SQL 样例查询", code, 200, body)
+	replayStr := string(body)
+	if !strings.Contains(replayStr, `"ok":true`) || !strings.Contains(replayStr, "PO-101") || strings.Contains(replayStr, "PO-102") {
+		t.Fatalf("expected scoped SQL replay to succeed with 采购部 row only, got: %s", replayStr)
+	}
 }
 
 func TestSQLConnectionMySQLSpecValidation(t *testing.T) {

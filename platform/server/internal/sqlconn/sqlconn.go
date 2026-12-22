@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -35,11 +37,9 @@ var forbiddenSQLKeywords = map[string]bool{
 	"ALTER":                      true,
 	"TRUNCATE":                   true,
 	"CREATE":                     true,
-	"RENAME":                     true,
 	"GRANT":                      true,
 	"REVOKE":                     true,
 	"COPY":                       true,
-	"LOAD":                       true,
 	"OUTFILE":                    true,
 	"DUMPFILE":                   true,
 	"HANDLER":                    true,
@@ -49,26 +49,6 @@ var forbiddenSQLKeywords = map[string]bool{
 	"PREPARE":                    true,
 	"DEALLOCATE":                 true,
 	"CALL":                       true,
-	"DO":                         true,
-	"SET":                        true,
-	"RESET":                      true,
-	"LOCK":                       true,
-	"UNLOCK":                     true,
-	"VACUUM":                     true,
-	"ANALYZE":                    true,
-	"OPTIMIZE":                   true,
-	"REPAIR":                     true,
-	"CHECK":                      true,
-	"CHECKSUM":                   true,
-	"CLUSTER":                    true,
-	"REINDEX":                    true,
-	"FLUSH":                      true,
-	"PURGE":                      true,
-	"KILL":                       true,
-	"SHUTDOWN":                   true,
-	"INSTALL":                    true,
-	"UNINSTALL":                  true,
-	"COMMENT":                    true,
 	"INTO":                       true,
 	"PG_SLEEP":                   true,
 	"PG_SLEEP_FOR":               true,
@@ -76,7 +56,12 @@ var forbiddenSQLKeywords = map[string]bool{
 	"PG_READ_FILE":               true,
 	"PG_READ_BINARY_FILE":        true,
 	"PG_LS_DIR":                  true,
+	"PG_LS_WALDIR":               true,
+	"PG_LS_LOGDIR":               true,
+	"PG_LS_TMPDIR":               true,
+	"PG_LS_ARCHIVE_STATUSDIR":    true,
 	"PG_STAT_FILE":               true,
+	"PG_SHOW_ALL_SETTINGS":       true,
 	"LO_IMPORT":                  true,
 	"LO_EXPORT":                  true,
 	"LO_GET":                     true,
@@ -192,6 +177,8 @@ type Config struct {
 	TimeoutSec     int
 	RowScopeColumn string
 	RowScopeValue  string
+	RowScopeTables []string
+	DialFunc       func(ctx context.Context, network, addr string) (net.Conn, error)
 }
 
 type ColumnSchema struct {
@@ -243,11 +230,14 @@ type sqlToken struct {
 }
 
 type baseTableSpan struct {
-	start      int
-	end        int
-	tableExpr  string
-	aliasSQL   string
-	colListSQL string
+	start            int
+	end              int
+	tableExpr        string
+	aliasSQL         string
+	colListSQL       string
+	schemaTok        *sqlToken
+	tableTok         sqlToken
+	hadExplicitAlias bool
 }
 
 type tableValidator struct {
@@ -300,6 +290,7 @@ func normalizeConfig(cfg Config) (Config, error) {
 		return cfg, fmt.Errorf("非法的 schema 名称：%q", cfg.Schema)
 	}
 	cleanedTables := make([]string, 0, len(cfg.AllowedTables))
+	allowedSet := make(map[string]bool, len(cfg.AllowedTables))
 	for _, tbl := range cfg.AllowedTables {
 		t := strings.TrimSpace(tbl)
 		if t == "" {
@@ -308,11 +299,35 @@ func normalizeConfig(cfg Config) (Config, error) {
 		if !ValidateIdentifier(t) {
 			return cfg, fmt.Errorf("非法的表名白名单项：%q", tbl)
 		}
-		cleanedTables = append(cleanedTables, t)
+		if !allowedSet[t] {
+			allowedSet[t] = true
+			cleanedTables = append(cleanedTables, t)
+		}
 	}
 	cfg.AllowedTables = cleanedTables
 	if cfg.RowScopeColumn != "" && !ValidateIdentifier(cfg.RowScopeColumn) {
 		return cfg, fmt.Errorf("非法的行级隔离列名：%q", cfg.RowScopeColumn)
+	}
+	if len(cfg.RowScopeTables) > 0 {
+		cleanedScopeTables := make([]string, 0, len(cfg.RowScopeTables))
+		scopeSeen := make(map[string]bool, len(cfg.RowScopeTables))
+		for _, tbl := range cfg.RowScopeTables {
+			t := strings.TrimSpace(tbl)
+			if t == "" {
+				continue
+			}
+			if !ValidateIdentifier(t) {
+				return cfg, fmt.Errorf("非法的行级隔离表名：%q", tbl)
+			}
+			if len(cfg.AllowedTables) > 0 && !allowedSet[t] {
+				return cfg, fmt.Errorf("行级隔离表 %q 不在允许查询的白名单中", t)
+			}
+			if !scopeSeen[t] {
+				scopeSeen[t] = true
+				cleanedScopeTables = append(cleanedScopeTables, t)
+			}
+		}
+		cfg.RowScopeTables = cleanedScopeTables
 	}
 	if cfg.MaxRows <= 0 {
 		cfg.MaxRows = DefaultMaxRows
@@ -348,17 +363,17 @@ func ValidateQuery(query string, rawCfg Config) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	cleaned, _, err := validateAndExtractTables(query, cfg)
+	cleaned, _, _, err := validateAndExtractTables(query, cfg)
 	return cleaned, err
 }
 
-func validateAndExtractTables(query string, cfg Config) (string, []baseTableSpan, error) {
+func validateAndExtractTables(query string, cfg Config) (string, []sqlToken, []baseTableSpan, error) {
 	cleaned, tokens, err := scanReadOnlySQL(query, cfg.Dialect)
 	if err != nil {
-		return "", nil, err
+		return "", nil, nil, err
 	}
 	if len(cfg.AllowedTables) == 0 && cfg.Schema == "" && cfg.RowScopeColumn == "" {
-		return cleaned, nil, nil
+		return cleaned, tokens, nil, nil
 	}
 	allowedExact := make(map[string]bool, len(cfg.AllowedTables))
 	for _, t := range cfg.AllowedTables {
@@ -373,9 +388,9 @@ func validateAndExtractTables(query string, cfg Config) (string, []baseTableSpan
 		enforceTables: len(cfg.AllowedTables) > 0 || cfg.RowScopeColumn != "",
 	}
 	if err := v.validateSlice(tokens, map[string]bool{}, false); err != nil {
-		return "", nil, err
+		return "", nil, nil, err
 	}
-	return cleaned, v.spans, nil
+	return cleaned, tokens, v.spans, nil
 }
 
 func scanReadOnlySQL(query string, dialect string) (string, []sqlToken, error) {
@@ -640,8 +655,20 @@ func checkForbiddenTokens(tokens []sqlToken) error {
 			continue
 		}
 		if tok.kind == tokWord {
+			isDotCol := i > 0 && tokens[i-1].kind == tokDot && (i+1 >= len(tokens) || tokens[i+1].kind != tokLParen)
+			if isDotCol {
+				continue
+			}
 			if forbiddenSQLKeywords[tok.upper] {
 				return fmt.Errorf("只读 SQL 禁止使用关键字：%s", tok.upper)
+			}
+			if tok.upper == "LOCK" && i+1 < len(tokens) && tokens[i+1].kind == tokWord &&
+				(tokens[i+1].upper == "IN" || tokens[i+1].upper == "TABLES") {
+				return errors.New("只读 SQL 禁止使用关键字：LOCK")
+			}
+			if tok.upper == "LOAD" && i+1 < len(tokens) && tokens[i+1].kind == tokWord &&
+				(tokens[i+1].upper == "DATA" || tokens[i+1].upper == "XML") {
+				return errors.New("只读 SQL 禁止使用关键字：LOAD")
 			}
 			if tok.upper == "REPLACE" {
 				if i+1 >= len(tokens) || tokens[i+1].kind != tokLParen {
@@ -735,8 +762,14 @@ func (v *tableValidator) checkSchemaAndTable(schemaTok *sqlToken, tableTok sqlTo
 	if cteNames[cteKey] {
 		return true, nil
 	}
-	if v.hasAllowList && !v.matchAllowedTable(tableTok) {
-		return false, fmt.Errorf("表 %q 不在允许查询的白名单中", tableTok.raw)
+	if v.hasAllowList {
+		if !v.matchAllowedTable(tableTok) {
+			return false, fmt.Errorf("表 %q 不在允许查询的白名单中", tableTok.raw)
+		}
+		return false, nil
+	}
+	if v.dialect == DialectPostgres && strings.HasPrefix(strings.ToLower(tableTok.raw), "pg_") {
+		return false, fmt.Errorf("禁止访问 PostgreSQL 系统目录表 %q", tableTok.raw)
 	}
 	return false, nil
 }
@@ -773,7 +806,10 @@ func (v *tableValidator) defaultAliasSQL(tableTok sqlToken) string {
 }
 
 func checkNoQueryTokens(tokens []sqlToken, ctxName string) error {
-	for _, tok := range tokens {
+	for i, tok := range tokens {
+		if i > 0 && tokens[i-1].kind == tokDot {
+			continue
+		}
 		if tok.kind == tokWord && (tok.upper == "SELECT" || tok.upper == "WITH" || tok.upper == "FROM" || tok.upper == "JOIN" || tok.upper == "STRAIGHT_JOIN") {
 			return fmt.Errorf("%s 子句中不允许嵌套查询", ctxName)
 		}
@@ -886,14 +922,15 @@ func isDerivedQueryTokens(inner []sqlToken) bool {
 		return true
 	}
 	depth := 0
-	for _, tok := range inner {
+	for idx, tok := range inner {
 		if tok.kind == tokLParen {
 			depth++
 		} else if tok.kind == tokRParen {
 			if depth > 0 {
 				depth--
 			}
-		} else if depth == 0 && tok.kind == tokWord && (tok.upper == "UNION" || tok.upper == "INTERSECT" || tok.upper == "EXCEPT") {
+		} else if depth == 0 && tok.kind == tokWord && (idx == 0 || inner[idx-1].kind != tokDot) &&
+			(tok.upper == "UNION" || tok.upper == "INTERSECT" || tok.upper == "EXCEPT") {
 			return true
 		}
 	}
@@ -952,15 +989,25 @@ func (v *tableValidator) parseTableItem(tokens []sqlToken, startIdx int, cteName
 					return nextIdx, err
 				}
 				if !isCTE {
+					hadExplicitAlias := aliasSQL != ""
 					if aliasSQL == "" {
 						aliasSQL = v.defaultAliasSQL(tableTok)
 					}
+					tableExpr := v.cleaned[tokens[startIdx].start:tableExprEnd]
+					if v.dialect == DialectPostgres && v.targetSchema != "" && schemaTok == nil {
+						relStart := tableTok.start - tokens[startIdx].start
+						relEnd := tableTok.end - tokens[startIdx].start
+						tableExpr = tableExpr[:relStart] + fmt.Sprintf(`"%s".%s`, v.targetSchema, tableExpr[relStart:relEnd]) + tableExpr[relEnd:]
+					}
 					v.spans = append(v.spans, baseTableSpan{
-						start:      tokens[startIdx].start,
-						end:        tokens[nextIdx-1].end,
-						tableExpr:  v.cleaned[tokens[startIdx].start:tableExprEnd],
-						aliasSQL:   aliasSQL,
-						colListSQL: colListSQL,
+						start:            tokens[startIdx].start,
+						end:              tokens[nextIdx-1].end,
+						tableExpr:        tableExpr,
+						aliasSQL:         aliasSQL,
+						colListSQL:       colListSQL,
+						schemaTok:        schemaTok,
+						tableTok:         tableTok,
+						hadExplicitAlias: hadExplicitAlias,
 					})
 				}
 				return nextIdx, nil
@@ -1001,23 +1048,11 @@ func (v *tableValidator) parseTableItem(tokens []sqlToken, startIdx int, cteName
 		}
 	}
 	if i < len(tokens) && tokens[i].kind == tokLParen {
-		if v.enforceTables {
-			ref := tableTok.raw
-			if schemaTok != nil {
-				ref = schemaTok.raw + "." + tableTok.raw
-			}
-			return i, fmt.Errorf("白名单或行级隔离模式下禁止调用表函数：%s", ref)
+		ref := tableTok.raw
+		if schemaTok != nil {
+			ref = schemaTok.raw + "." + tableTok.raw
 		}
-		closeIdx, err := findMatchingParen(tokens, i)
-		if err != nil {
-			return i, err
-		}
-		if err := v.validateSlice(tokens[i+1:closeIdx], cloneStringSet(cteNames), false); err != nil {
-			return i, err
-		}
-		i = closeIdx + 1
-		i, _, _, err = v.consumeAliasAndCols(tokens, i)
-		return i, err
+		return i, fmt.Errorf("只读 SQL 连接禁止调用表函数：%s", ref)
 	}
 
 	isCTE, err := v.checkSchemaAndTable(schemaTok, tableTok, cteNames)
@@ -1026,7 +1061,13 @@ func (v *tableValidator) parseTableItem(tokens []sqlToken, startIdx int, cteName
 	}
 
 	var exprParts []string
-	exprParts = append(exprParts, v.cleaned[tokens[tableStartIdx].start:tokens[i-1].end])
+	basePart := v.cleaned[tokens[tableStartIdx].start:tokens[i-1].end]
+	if v.dialect == DialectPostgres && v.targetSchema != "" && schemaTok == nil {
+		relStart := tableTok.start - tokens[tableStartIdx].start
+		relEnd := tableTok.end - tokens[tableStartIdx].start
+		basePart = basePart[:relStart] + fmt.Sprintf(`"%s".%s`, v.targetSchema, basePart[relStart:relEnd]) + basePart[relEnd:]
+	}
+	exprParts = append(exprParts, basePart)
 	var aliasSQL, colListSQL string
 
 	for i < len(tokens) {
@@ -1120,15 +1161,19 @@ func (v *tableValidator) parseTableItem(tokens []sqlToken, startIdx int, cteName
 	}
 
 	if !isCTE {
+		hadExplicitAlias := aliasSQL != ""
 		if aliasSQL == "" {
 			aliasSQL = v.defaultAliasSQL(tableTok)
 		}
 		v.spans = append(v.spans, baseTableSpan{
-			start:      tokens[tableStartIdx].start,
-			end:        tokens[i-1].end,
-			tableExpr:  strings.Join(exprParts, " "),
-			aliasSQL:   aliasSQL,
-			colListSQL: colListSQL,
+			start:            tokens[tableStartIdx].start,
+			end:              tokens[i-1].end,
+			tableExpr:        strings.Join(exprParts, " "),
+			aliasSQL:         aliasSQL,
+			colListSQL:       colListSQL,
+			schemaTok:        schemaTok,
+			tableTok:         tableTok,
+			hadExplicitAlias: hadExplicitAlias,
 		})
 	}
 	return i, nil
@@ -1252,7 +1297,7 @@ func (v *tableValidator) validateSlice(tokens []sqlToken, inheritedCTEs map[stri
 		}
 
 		if tok.kind == tokWord && tok.upper == "FROM" {
-			if ignoreTopLevelFrom || isDistinctFrom(tokens, i) {
+			if (i > 0 && tokens[i-1].kind == tokDot) || ignoreTopLevelFrom || isDistinctFrom(tokens, i) {
 				continue
 			}
 			nextIdx, err := v.parseFromList(tokens, i+1, cteNames)
@@ -1275,36 +1320,350 @@ func findTopLevelUnion(tokens []sqlToken) int {
 			if depth > 0 {
 				depth--
 			}
-		} else if depth == 0 && tok.kind == tokWord && tok.upper == "UNION" {
+		} else if depth == 0 && tok.kind == tokWord && (i == 0 || tokens[i-1].kind != tokDot) && tok.upper == "UNION" {
 			return i
 		}
 	}
 	return -1
 }
 
-func rewriteQueryWithRowScope(cleaned string, spans []baseTableSpan, dialect string, rowScopeCol string) (string, int) {
-	if rowScopeCol == "" || len(spans) == 0 {
+type sqlEdit struct {
+	start int
+	end   int
+	repl  string
+}
+
+func matchSchemaIdent(tok sqlToken, dialect string, targetSchema string) bool {
+	if dialect == DialectPostgres && tok.kind == tokWord {
+		return strings.ToLower(tok.raw) == targetSchema
+	}
+	return tok.raw == targetSchema
+}
+
+func matchIdentTokens(a, b sqlToken, dialect string) bool {
+	if dialect == DialectPostgres {
+		av := a.raw
+		if a.kind == tokWord {
+			av = strings.ToLower(av)
+		}
+		bv := b.raw
+		if b.kind == tokWord {
+			bv = strings.ToLower(bv)
+		}
+		return av == bv
+	}
+	return a.raw == b.raw
+}
+
+func rewriteQuery(cleaned string, tokens []sqlToken, spans []baseTableSpan, cfg Config) (string, int) {
+	if len(spans) == 0 {
 		return cleaned, 0
 	}
-	sorted := make([]baseTableSpan, len(spans))
-	copy(sorted, spans)
-	sort.Slice(sorted, func(i, j int) bool {
-		return sorted[i].start > sorted[j].start
+	var scopeTableSet map[string]bool
+	if len(cfg.RowScopeTables) > 0 {
+		scopeTableSet = make(map[string]bool, len(cfg.RowScopeTables))
+		for _, t := range cfg.RowScopeTables {
+			scopeTableSet[t] = true
+		}
+	}
+	shouldScope := func(tok sqlToken) bool {
+		if cfg.RowScopeColumn == "" {
+			return false
+		}
+		if len(scopeTableSet) == 0 {
+			return true
+		}
+		if cfg.Dialect == DialectPostgres && tok.kind == tokWord {
+			return scopeTableSet[strings.ToLower(tok.raw)]
+		}
+		return scopeTableSet[tok.raw]
+	}
+
+	edits := make([]sqlEdit, 0, len(spans))
+	var unaliasedScoped []baseTableSpan
+	paramCount := 0
+	for _, sp := range spans {
+		if shouldScope(sp.tableTok) {
+			var sub string
+			if cfg.Dialect == DialectMySQL {
+				sub = fmt.Sprintf(
+					"(SELECT * FROM %s WHERE `%s` = ? AND CAST(`%s` AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_bin = CAST(? AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_bin) AS %s",
+					sp.tableExpr, cfg.RowScopeColumn, cfg.RowScopeColumn, sp.aliasSQL,
+				)
+				paramCount += 2
+			} else {
+				sub = fmt.Sprintf(`(SELECT * FROM %s WHERE "%s"::text = $1) AS %s`, sp.tableExpr, cfg.RowScopeColumn, sp.aliasSQL)
+				paramCount++
+			}
+			if sp.colListSQL != "" {
+				sub += " " + sp.colListSQL
+			}
+			edits = append(edits, sqlEdit{start: sp.start, end: sp.end, repl: sub})
+			if !sp.hadExplicitAlias {
+				unaliasedScoped = append(unaliasedScoped, sp)
+			}
+			continue
+		}
+		if cfg.Dialect == DialectPostgres && cfg.Schema != "" && sp.schemaTok == nil {
+			edits = append(edits, sqlEdit{
+				start: sp.tableTok.start,
+				end:   sp.tableTok.end,
+				repl:  fmt.Sprintf(`"%s".%s`, cfg.Schema, cleaned[sp.tableTok.start:sp.tableTok.end]),
+			})
+		}
+	}
+
+	if len(unaliasedScoped) > 0 && cfg.Schema != "" {
+		overlapsSpan := func(start, end int) bool {
+			for _, sp := range spans {
+				if end > sp.start && start < sp.end {
+					return true
+				}
+			}
+			return false
+		}
+		for i := 0; i+4 < len(tokens); i++ {
+			if i > 0 && tokens[i-1].kind == tokDot {
+				continue
+			}
+			if !isTableIdentToken(tokens[i]) || tokens[i+1].kind != tokDot || !isTableIdentToken(tokens[i+2]) || tokens[i+3].kind != tokDot {
+				continue
+			}
+			if !isTableIdentToken(tokens[i+4]) && !(tokens[i+4].kind == tokOther && tokens[i+4].raw == "*") {
+				continue
+			}
+			if overlapsSpan(tokens[i].start, tokens[i+2].end) {
+				continue
+			}
+			if !matchSchemaIdent(tokens[i], cfg.Dialect, cfg.Schema) {
+				continue
+			}
+			for _, sp := range unaliasedScoped {
+				if matchIdentTokens(tokens[i+2], sp.tableTok, cfg.Dialect) {
+					edits = append(edits, sqlEdit{
+						start: tokens[i].start,
+						end:   tokens[i+2].end,
+						repl:  sp.aliasSQL,
+					})
+					i += 4
+					break
+				}
+			}
+		}
+	}
+
+	if len(edits) == 0 {
+		return cleaned, 0
+	}
+	sort.Slice(edits, func(i, j int) bool {
+		return edits[i].start > edits[j].start
 	})
 	out := cleaned
-	for _, sp := range sorted {
-		var sub string
-		if dialect == DialectMySQL {
-			sub = fmt.Sprintf("(SELECT * FROM %s WHERE CAST(`%s` AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_bin = CAST(? AS CHAR CHARACTER SET utf8mb4) COLLATE utf8mb4_bin) AS %s", sp.tableExpr, rowScopeCol, sp.aliasSQL)
-		} else {
-			sub = fmt.Sprintf(`(SELECT * FROM %s WHERE "%s"::text = $1) AS %s`, sp.tableExpr, rowScopeCol, sp.aliasSQL)
-		}
-		if sp.colListSQL != "" {
-			sub += " " + sp.colListSQL
-		}
-		out = out[:sp.start] + sub + out[sp.end:]
+	for _, e := range edits {
+		out = out[:e.start] + e.repl + out[e.end:]
 	}
-	return out, len(sorted)
+	return out, paramCount
+}
+
+func tokenizeForLimit(query string, dialect string) []sqlToken {
+	var tokens []sqlToken
+	n := len(query)
+	for i := 0; i < n; i++ {
+		ch := query[i]
+		if ch < utf8.RuneSelf && unicode.IsSpace(rune(ch)) {
+			continue
+		}
+		if ch == '\'' {
+			start := i
+			for i++; i < n; i++ {
+				if query[i] == '\'' {
+					if i+1 < n && query[i+1] == '\'' {
+						i++
+						continue
+					}
+					break
+				}
+			}
+			tokens = append(tokens, sqlToken{kind: tokString, start: start, end: min(i+1, n)})
+			continue
+		}
+		if ch == '"' || (dialect == DialectMySQL && ch == '`') {
+			quote := ch
+			start := i
+			for i++; i < n; i++ {
+				if query[i] == quote {
+					if i+1 < n && query[i+1] == quote {
+						i++
+						continue
+					}
+					break
+				}
+			}
+			tokens = append(tokens, sqlToken{kind: tokQuotedIdent, start: start, end: min(i+1, n)})
+			continue
+		}
+		start := i
+		switch ch {
+		case '(':
+			tokens = append(tokens, sqlToken{kind: tokLParen, raw: "(", start: start, end: i + 1})
+		case ')':
+			tokens = append(tokens, sqlToken{kind: tokRParen, raw: ")", start: start, end: i + 1})
+		case ',':
+			tokens = append(tokens, sqlToken{kind: tokComma, raw: ",", start: start, end: i + 1})
+		case '.':
+			tokens = append(tokens, sqlToken{kind: tokDot, raw: ".", start: start, end: i + 1})
+		default:
+			r, size := utf8.DecodeRuneInString(query[i:])
+			if isIdentRuneStart(r) {
+				wordStart := i
+				i += size
+				for i < n {
+					nr, ns := utf8.DecodeRuneInString(query[i:])
+					if !isIdentRunePart(nr) {
+						break
+					}
+					i += ns
+				}
+				raw := query[wordStart:i]
+				i--
+				tokens = append(tokens, sqlToken{kind: tokWord, raw: raw, upper: strings.ToUpper(raw), start: start, end: i + 1})
+			} else if ch >= '0' && ch <= '9' {
+				numStart := i
+				for i+1 < n && query[i+1] >= '0' && query[i+1] <= '9' {
+					i++
+				}
+				tokens = append(tokens, sqlToken{kind: tokNumber, raw: query[numStart : i+1], start: start, end: i + 1})
+			} else {
+				tokens = append(tokens, sqlToken{kind: tokOther, raw: query[i : i+size], start: start, end: i + size})
+				i += size - 1
+			}
+		}
+	}
+	return tokens
+}
+
+func applyMaxRowsLimit(rewritten string, dialect string, maxRowsPlusOne int) string {
+	tokens := tokenizeForLimit(rewritten, dialect)
+	depth := 0
+	hasFetch := false
+	lastLimitIdx := -1
+	lastOffsetIdx := -1
+	lastSetOpIdx := -1
+
+	for i, tok := range tokens {
+		if tok.kind == tokLParen {
+			depth++
+			continue
+		}
+		if tok.kind == tokRParen {
+			if depth > 0 {
+				depth--
+			}
+			continue
+		}
+		if depth != 0 || tok.kind != tokWord || (i > 0 && tokens[i-1].kind == tokDot) {
+			continue
+		}
+		switch tok.upper {
+		case "FETCH":
+			hasFetch = true
+		case "UNION", "INTERSECT", "EXCEPT":
+			lastSetOpIdx = i
+		case "LIMIT":
+			lastLimitIdx = i
+		case "OFFSET":
+			lastOffsetIdx = i
+		}
+	}
+
+	fallback := func() string {
+		return fmt.Sprintf("SELECT * FROM (%s) AS _ng_sub LIMIT %d", rewritten, maxRowsPlusOne)
+	}
+	if hasFetch {
+		return fallback()
+	}
+	if lastLimitIdx < 0 || lastLimitIdx < lastSetOpIdx {
+		if lastOffsetIdx > lastSetOpIdx {
+			return fallback()
+		}
+		return fmt.Sprintf("%s LIMIT %d", rewritten, maxRowsPlusOne)
+	}
+
+	capNumberTok := func(tok sqlToken) (string, bool) {
+		val, err := strconv.ParseInt(tok.raw, 10, 64)
+		if err != nil {
+			if errors.Is(err, strconv.ErrRange) {
+				return rewritten[:tok.start] + strconv.Itoa(maxRowsPlusOne) + rewritten[tok.end:], true
+			}
+			return "", false
+		}
+		if val > int64(maxRowsPlusOne) {
+			return rewritten[:tok.start] + strconv.Itoa(maxRowsPlusOne) + rewritten[tok.end:], true
+		}
+		return rewritten, true
+	}
+
+	if lastLimitIdx+1 < len(tokens) && tokens[lastLimitIdx+1].kind == tokNumber {
+		if dialect == DialectMySQL && lastLimitIdx+4 == len(tokens) &&
+			tokens[lastLimitIdx+2].kind == tokComma && tokens[lastLimitIdx+3].kind == tokNumber {
+			if capped, ok := capNumberTok(tokens[lastLimitIdx+3]); ok {
+				return capped
+			}
+		}
+		if lastLimitIdx+2 == len(tokens) ||
+			(tokens[lastLimitIdx+2].kind == tokWord && tokens[lastLimitIdx+2].upper == "OFFSET") {
+			if capped, ok := capNumberTok(tokens[lastLimitIdx+1]); ok {
+				return capped
+			}
+		}
+	}
+	if dialect == DialectPostgres && lastLimitIdx+1 < len(tokens) &&
+		tokens[lastLimitIdx+1].kind == tokWord && tokens[lastLimitIdx+1].upper == "ALL" {
+		if lastLimitIdx+2 == len(tokens) ||
+			(tokens[lastLimitIdx+2].kind == tokWord && tokens[lastLimitIdx+2].upper == "OFFSET") {
+			tok := tokens[lastLimitIdx+1]
+			return rewritten[:tok.start] + strconv.Itoa(maxRowsPlusOne) + rewritten[tok.end:]
+		}
+	}
+	return fallback()
+}
+
+func dedupeColumnNames(cols []string) []string {
+	seen := make(map[string]bool, len(cols))
+	hasDup := false
+	for _, c := range cols {
+		if seen[c] {
+			hasDup = true
+			break
+		}
+		seen[c] = true
+	}
+	if !hasDup {
+		return cols
+	}
+	reserved := make(map[string]bool, len(cols)*2)
+	for _, c := range cols {
+		reserved[c] = true
+	}
+	used := make(map[string]bool, len(cols))
+	out := make([]string, len(cols))
+	for i, c := range cols {
+		if !used[c] {
+			used[c] = true
+			out[i] = c
+			continue
+		}
+		for n := 2; ; n++ {
+			cand := fmt.Sprintf("%s_%d", c, n)
+			if !reserved[cand] && !used[cand] {
+				reserved[cand] = true
+				used[cand] = true
+				out[i] = cand
+				break
+			}
+		}
+	}
+	return out
 }
 
 func IntrospectSchema(ctx context.Context, dsn string, rawCfg Config) (*SchemaInfo, error) {

@@ -67,52 +67,52 @@ type demoExternalSystem struct {
 // 同时完整开放：全站只读浏览、桌面/网页应用工作台交互、MCP 工具调用、写前人工确认、应用自带业务数据表、⌘J 只读问询与权限仿真。
 var demoSiteBlocked = map[string]bool{
 	// 1. 账号、密码、注册、额度与 SCIM（防锁死他人、防调高费用/Token 额度、防删改员工）
-	"POST /api/auth/password":                      true,
-	"POST /api/auth/register":                      true,
-	"POST /api/admin/users":                        true,
-	"PATCH /api/admin/users/{id}":                  true,
-	"PUT /api/admin/users/{id}/roles":              true,
-	"PATCH /api/admin/users/{id}/quota":            true,
-	"POST /api/admin/users/{id}/identities":        true,
+	"POST /api/auth/password":                           true,
+	"POST /api/auth/register":                           true,
+	"POST /api/admin/users":                             true,
+	"PATCH /api/admin/users/{id}":                       true,
+	"PUT /api/admin/users/{id}/roles":                   true,
+	"PATCH /api/admin/users/{id}/quota":                 true,
+	"POST /api/admin/users/{id}/identities":             true,
 	"DELETE /api/admin/users/{id}/identities/{identId}": true,
-	"POST /api/admin/users/{id}/transfer-cleanup":  true,
-	"POST /scim/v2/Users":                          true,
-	"PUT /scim/v2/Users/{id}":                      true,
-	"PATCH /scim/v2/Users/{id}":                    true,
-	"DELETE /scim/v2/Users/{id}":                   true,
+	"POST /api/admin/users/{id}/transfer-cleanup":       true,
+	"POST /scim/v2/Users":                               true,
+	"PUT /scim/v2/Users/{id}":                           true,
+	"PATCH /scim/v2/Users/{id}":                         true,
+	"DELETE /scim/v2/Users/{id}":                        true,
 
 	// 2. 密钥、令牌、API 客户端与邀请码（彻底堵死自助创建外部 API Key 白嫖模型，也防踢掉所有在线体验者）
-	"POST /api/me/keys":                    true,
-	"DELETE /api/me/keys/{id}":             true,
-	"POST /api/me/tokens":                  true,
-	"DELETE /api/me/tokens/{id}":           true,
-	"POST /api/me/npm-tokens":              true,
-	"DELETE /api/me/npm-tokens/{id}":       true,
-	"POST /api/admin/keys":                 true,
-	"DELETE /api/admin/keys/{id}":          true,
-	"POST /api/admin/tokens":               true,
-	"POST /api/admin/tokens/revoke":        true,
-	"POST /api/admin/clients":              true,
-	"DELETE /api/admin/clients/{id}":       true,
-	"POST /api/admin/clients/{id}/rotate":  true,
-	"POST /api/admin/invites":              true,
-	"DELETE /api/admin/invites/{id}":       true,
-	"DELETE /api/admin/npm-tokens/{id}":    true,
+	"POST /api/me/keys":                   true,
+	"DELETE /api/me/keys/{id}":            true,
+	"POST /api/me/tokens":                 true,
+	"DELETE /api/me/tokens/{id}":          true,
+	"POST /api/me/npm-tokens":             true,
+	"DELETE /api/me/npm-tokens/{id}":      true,
+	"POST /api/admin/keys":                true,
+	"DELETE /api/admin/keys/{id}":         true,
+	"POST /api/admin/tokens":              true,
+	"POST /api/admin/tokens/revoke":       true,
+	"POST /api/admin/clients":             true,
+	"DELETE /api/admin/clients/{id}":      true,
+	"POST /api/admin/clients/{id}/rotate": true,
+	"POST /api/admin/invites":             true,
+	"DELETE /api/admin/invites/{id}":      true,
+	"DELETE /api/admin/npm-tokens/{id}":   true,
 
 	// 3. 角色、权限点与组织架构（防破坏应用部门下发与 RBAC 权限树）
-	"POST /api/admin/permissions":                  true,
-	"DELETE /api/admin/permissions/{code}":         true,
-	"POST /api/admin/roles":                        true,
-	"PATCH /api/admin/roles/{id}":                  true,
-	"DELETE /api/admin/roles/{id}":                 true,
-	"POST /api/admin/org/departments":              true,
-	"PATCH /api/admin/org/departments/{id}":        true,
-	"POST /api/admin/org/departments/{id}/change":  true,
-	"POST /api/admin/org/projects":                 true,
-	"PUT /api/admin/org/projects/{id}":             true,
-	"PUT /api/admin/org/users/{id}/appointments":   true,
-	"PUT /api/admin/org/users/{id}/reporting":      true,
-	"POST /api/admin/org/review-delegations":       true,
+	"POST /api/admin/permissions":                   true,
+	"DELETE /api/admin/permissions/{code}":          true,
+	"POST /api/admin/roles":                         true,
+	"PATCH /api/admin/roles/{id}":                   true,
+	"DELETE /api/admin/roles/{id}":                  true,
+	"POST /api/admin/org/departments":               true,
+	"PATCH /api/admin/org/departments/{id}":         true,
+	"POST /api/admin/org/departments/{id}/change":   true,
+	"POST /api/admin/org/projects":                  true,
+	"PUT /api/admin/org/projects/{id}":              true,
+	"PUT /api/admin/org/users/{id}/appointments":    true,
+	"PUT /api/admin/org/users/{id}/reporting":       true,
+	"POST /api/admin/org/review-delegations":        true,
 	"DELETE /api/admin/org/review-delegations/{id}": true,
 
 	// 4. 模型供应商与模型管理（禁止新增/修改/删除体验站模型及单价）
@@ -126,89 +126,89 @@ var demoSiteBlocked = map[string]bool{
 	"PUT /api/admin/models/default":        true,
 
 	// 5. 能力中心、企业连接、共享凭据、访问规则与策略（防改坏 NocoDB/Gitea 密钥、防删应用、防加全员拒绝规则）
-	"DELETE /api/admin/demo":                                      true,
-	"POST /api/hub":                                               true,
-	"PATCH /api/hub/{id}":                                         true,
-	"PUT /api/hub/{id}/ownership":                                 true,
-	"DELETE /api/hub/{id}":                                        true,
-	"POST /api/hub/{id}/versions":                                 true,
-	"POST /api/hub/import":                                        true,
-	"POST /api/hub/{id}/submit":                                   true,
-	"POST /api/org/app-reviews/{id}":                              true,
-	"POST /api/org/app-reviews/{id}/availability":                 true,
-	"POST /api/admin/hub/review":                                  true,
-	"POST /api/admin/hub/scope-review":                            true,
-	"PUT /api/admin/plugin-policies/{name...}":                    true,
-	"PUT /api/admin/connections/{id}/shared-credentials/{name}":   true,
+	"DELETE /api/admin/demo":                                       true,
+	"POST /api/hub":                                                true,
+	"PATCH /api/hub/{id}":                                          true,
+	"PUT /api/hub/{id}/ownership":                                  true,
+	"DELETE /api/hub/{id}":                                         true,
+	"POST /api/hub/{id}/versions":                                  true,
+	"POST /api/hub/import":                                         true,
+	"POST /api/hub/{id}/submit":                                    true,
+	"POST /api/org/app-reviews/{id}":                               true,
+	"POST /api/org/app-reviews/{id}/availability":                  true,
+	"POST /api/admin/hub/review":                                   true,
+	"POST /api/admin/hub/scope-review":                             true,
+	"PUT /api/admin/plugin-policies/{name...}":                     true,
+	"PUT /api/admin/connections/{id}/shared-credentials/{name}":    true,
 	"DELETE /api/admin/connections/{id}/shared-credentials/{name}": true,
-	"PATCH /api/admin/connections/{id}/tools/{name}":              true,
-	"POST /api/admin/connections/{id}/sync":                       true,
-	"DELETE /api/admin/connections/{id}/credentials/{user}":       true,
-	"PUT /api/admin/connections/{id}/identities/{user}":           true,
-	"POST /api/admin/connections/{id}/identities/bulk":            true,
-	"DELETE /api/admin/connections/{id}/identities/{user}":        true,
-	"POST /api/me/connections":                                    true,
-	"POST /api/me/connections/{id}/sync":                          true,
-	"POST /api/admin/extensions/install":                          true,
-	"POST /api/admin/fields":                                      true,
-	"PATCH /api/admin/fields/{id}":                                true,
-	"DELETE /api/admin/fields/{id}":                               true,
-	"POST /api/admin/access-rules":                                true,
-	"PUT /api/admin/access-rules/{id}":                            true,
-	"DELETE /api/admin/access-rules/{id}":                         true,
-	"PUT /api/admin/field-sync":                                   true,
-	"PUT /api/fields/{object}/{oid}":                              true,
-	"PUT /api/admin/policy":                                       true,
-	"POST /api/admin/policy/preset":                               true,
-	"POST /api/admin/config/changes":                              true,
-	"POST /api/admin/config/changes/{id}":                         true,
-	"POST /api/admin/config/changes/{id}/rollback":                true,
-	"POST /api/admin/connection-requests/{id}":                    true,
-	"POST /api/me/access-requests/{id}":                           true,
+	"PATCH /api/admin/connections/{id}/tools/{name}":               true,
+	"POST /api/admin/connections/{id}/sync":                        true,
+	"DELETE /api/admin/connections/{id}/credentials/{user}":        true,
+	"PUT /api/admin/connections/{id}/identities/{user}":            true,
+	"POST /api/admin/connections/{id}/identities/bulk":             true,
+	"DELETE /api/admin/connections/{id}/identities/{user}":         true,
+	"POST /api/me/connections":                                     true,
+	"POST /api/me/connections/{id}/sync":                           true,
+	"POST /api/admin/extensions/install":                           true,
+	"POST /api/admin/fields":                                       true,
+	"PATCH /api/admin/fields/{id}":                                 true,
+	"DELETE /api/admin/fields/{id}":                                true,
+	"POST /api/admin/access-rules":                                 true,
+	"PUT /api/admin/access-rules/{id}":                             true,
+	"DELETE /api/admin/access-rules/{id}":                          true,
+	"PUT /api/admin/field-sync":                                    true,
+	"PUT /api/fields/{object}/{oid}":                               true,
+	"PUT /api/admin/policy":                                        true,
+	"POST /api/admin/policy/preset":                                true,
+	"POST /api/admin/config/changes":                               true,
+	"POST /api/admin/config/changes/{id}":                          true,
+	"POST /api/admin/config/changes/{id}/rollback":                 true,
+	"POST /api/admin/connection-requests/{id}":                     true,
+	"POST /api/me/access-requests/{id}":                            true,
 
 	// 6. 系统全局设置、企业目录、IM 渠道、签名密钥与分发（防外连跳板与环境篡改）
-	"PUT /api/admin/settings":                    true,
-	"PUT /api/admin/write-confirm":               true,
-	"PUT /api/admin/brand/logo":                  true,
-	"PUT /api/admin/report/params":               true,
-	"PUT /api/admin/assistant/config":            true,
-	"POST /api/admin/connect/publish":            true,
-	"POST /api/admin/ee-jwt/rotate":              true,
-	"PUT /api/admin/auth/ldap":                   true,
-	"POST /api/admin/auth/ldap/test":             true,
-	"POST /api/admin/auth/ldap/sync":             true,
-	"POST /api/admin/auth/directory/matches":     true,
-	"PUT /api/admin/auth/oidc":                   true,
-	"POST /api/admin/auth/oidc/test":             true,
-	"POST /api/admin/auth/feishu/sync":           true,
-	"POST /api/admin/im/channels":                true,
-	"PATCH /api/admin/im/channels/{id}":          true,
-	"DELETE /api/admin/im/channels/{id}":         true,
-	"POST /api/admin/im/channels/{id}/test":      true,
-	"POST /api/admin/im/channels/{id}/reconnect": true,
-	"POST /api/admin/im/bindings":                true,
-	"DELETE /api/admin/im/bindings/{id}":         true,
-	"POST /api/admin/signing/rotate":             true,
-	"POST /api/admin/signing/resign":             true,
-	"DELETE /api/admin/signing/keys/{kid}":       true,
-	"PATCH /api/admin/packages/{name...}":        true,
-	"POST /api/admin/review":                     true,
-	"POST /api/me/packages":                      true,
-	"POST /api/agent/packages":                   true,
-	"POST /api/me/import-requests":               true,
-	"POST /api/admin/upstream/sync":              true,
-	"POST /api/admin/upstream/check-updates":     true,
-	"POST /api/admin/upstream/import":            true,
-	"PUT /api/admin/market-binding":                true,
-	"POST /api/admin/market-binding/test":          true,
+	"PUT /api/admin/settings":                        true,
+	"PUT /api/admin/write-confirm":                   true,
+	"PUT /api/admin/brand/logo":                      true,
+	"PUT /api/admin/report/params":                   true,
+	"PUT /api/admin/assistant/config":                true,
+	"POST /api/admin/connect/publish":                true,
+	"POST /api/admin/ee-jwt/rotate":                  true,
+	"PUT /api/admin/auth/ldap":                       true,
+	"POST /api/admin/auth/ldap/test":                 true,
+	"POST /api/admin/auth/ldap/sync":                 true,
+	"POST /api/admin/auth/directory/matches":         true,
+	"PUT /api/admin/auth/oidc":                       true,
+	"POST /api/admin/auth/oidc/test":                 true,
+	"POST /api/admin/auth/feishu/sync":               true,
+	"POST /api/admin/im/channels":                    true,
+	"PATCH /api/admin/im/channels/{id}":              true,
+	"DELETE /api/admin/im/channels/{id}":             true,
+	"POST /api/admin/im/channels/{id}/test":          true,
+	"POST /api/admin/im/channels/{id}/reconnect":     true,
+	"POST /api/admin/im/bindings":                    true,
+	"DELETE /api/admin/im/bindings/{id}":             true,
+	"POST /api/admin/signing/rotate":                 true,
+	"POST /api/admin/signing/resign":                 true,
+	"DELETE /api/admin/signing/keys/{kid}":           true,
+	"PATCH /api/admin/packages/{name...}":            true,
+	"POST /api/admin/review":                         true,
+	"POST /api/me/packages":                          true,
+	"POST /api/agent/packages":                       true,
+	"POST /api/me/import-requests":                   true,
+	"POST /api/admin/upstream/sync":                  true,
+	"POST /api/admin/upstream/check-updates":         true,
+	"POST /api/admin/upstream/import":                true,
+	"PUT /api/admin/market-binding":                  true,
+	"POST /api/admin/market-binding/test":            true,
 	"POST /api/admin/market-binding/import-template": true,
 	"POST /api/admin/market-binding/import-skill":    true,
-	"POST /api/admin/agent-releases/check":       true,
-	"POST /api/admin/agent-releases/import":      true,
-	"PUT /api/admin/agent-releases/push":         true,
-	"POST /api/admin/agent-releases/{id}/mirror": true,
-	"POST /api/admin/agent-releases/{id}/recommend": true,
-	"DELETE /api/admin/agent-releases/{id}":      true,
+	"POST /api/admin/agent-releases/check":           true,
+	"POST /api/admin/agent-releases/import":          true,
+	"PUT /api/admin/agent-releases/push":             true,
+	"POST /api/admin/agent-releases/{id}/mirror":     true,
+	"POST /api/admin/agent-releases/{id}/recommend":  true,
+	"DELETE /api/admin/agent-releases/{id}":          true,
 }
 
 const demoSiteMsg = "当前为公开演示站，系统配置不可修改；3 分钟私有部署即可拥有完整管理权限。"
@@ -228,6 +228,47 @@ func (s *Server) demoSiteNpmWrite(w http.ResponseWriter, r *http.Request) bool {
 
 var errDemoSiteDial = errors.New("演示站不允许访问外部地址")
 
+func (d *DemoSite) allowedHostsMap() map[string]bool {
+	allowed := map[string]bool{}
+	for _, h := range d.AllowedHosts {
+		if k := strings.ToLower(strings.TrimSpace(h)); k != "" {
+			allowed[k] = true
+		}
+	}
+	return allowed
+}
+
+func demoSitePeerDialer() *net.Dialer {
+	return &net.Dialer{
+		Timeout: 10 * time.Second,
+		Control: func(network, address string, _ syscall.RawConn) error {
+			host, _, err := net.SplitHostPort(address)
+			if err != nil {
+				return errDemoSiteDial
+			}
+			ip := net.ParseIP(host)
+			if ip == nil || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || (!ip.IsLoopback() && !ip.IsPrivate()) {
+				return fmt.Errorf("%w：%s", errDemoSiteDial, address)
+			}
+			return nil
+		},
+	}
+}
+
+func (d *DemoSite) sqlDialContext() func(ctx context.Context, network, addr string) (net.Conn, error) {
+	if d == nil {
+		return nil
+	}
+	allowed := d.allowedHostsMap()
+	peerDialer := demoSitePeerDialer()
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		if len(allowed) > 0 && allowed[strings.ToLower(addr)] {
+			return peerDialer.DialContext(ctx, network, addr)
+		}
+		return nil, fmt.Errorf("%w：%s", errDemoSiteDial, addr)
+	}
+}
+
 // guard 让对外请求只能连 dsh-neigong 自己或显式白名单里的同网段私有伴随容器：
 // 按真正要连的 IP 判断（DNS 解析之后），代理也一样被拦，杜绝 SSRF 和云元数据探测。
 // 正常部署（d 为 nil）原样返回。
@@ -235,12 +276,7 @@ func (d *DemoSite) guard(t *http.Transport) *http.Transport {
 	if d == nil {
 		return t
 	}
-	allowed := map[string]bool{}
-	for _, h := range d.AllowedHosts {
-		if k := strings.ToLower(strings.TrimSpace(h)); k != "" {
-			allowed[k] = true
-		}
-	}
+	allowed := d.allowedHostsMap()
 	selfDialer := &net.Dialer{
 		Timeout: 10 * time.Second,
 		Control: func(network, address string, _ syscall.RawConn) error {
@@ -255,20 +291,7 @@ func (d *DemoSite) guard(t *http.Transport) *http.Transport {
 			return nil
 		},
 	}
-	peerDialer := &net.Dialer{
-		Timeout: 10 * time.Second,
-		Control: func(network, address string, _ syscall.RawConn) error {
-			host, _, err := net.SplitHostPort(address)
-			if err != nil {
-				return errDemoSiteDial
-			}
-			ip := net.ParseIP(host)
-			if ip == nil || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || (!ip.IsLoopback() && !ip.IsPrivate()) {
-				return fmt.Errorf("%w：%s", errDemoSiteDial, address)
-			}
-			return nil
-		},
-	}
+	peerDialer := demoSitePeerDialer()
 	t.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		if len(allowed) > 0 && allowed[strings.ToLower(addr)] {
 			return peerDialer.DialContext(ctx, network, addr)
@@ -283,9 +306,9 @@ func (d *DemoSite) guard(t *http.Transport) *http.Transport {
 // Agent 终端装接入应用时 pnpm 可能要经 npm 源下载自己的指定版本（@pnpm/exe），回源被拦就装不上。
 // npm 发布在演示站本来就关掉了，这里放开的只是公共包的只读转发。
 var demoNpmHosts = map[string]bool{
-	"registry.npmjs.org":           true,
-	"registry.npmmirror.com":       true,
-	"cdn.npmmirror.com":            true,
+	"registry.npmjs.org":             true,
+	"registry.npmmirror.com":         true,
+	"cdn.npmmirror.com":              true,
 	"market.neigong.mediaprogram.cn": true,
 }
 

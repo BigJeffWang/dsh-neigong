@@ -268,4 +268,51 @@ func TestDemoSiteAllowedHostsAndAntiClash(t *testing.T) {
 	if !strings.Contains(string(body), "演示站不允许访问外部地址") {
 		t.Fatalf("非白名单应被拦截：%s", body)
 	}
+
+	// DemoSite SQL 连接测试与 replay 同样受受控拨号器与仅 TCP 护栏拦截，不得探测宿主机端口或本地 Unix Socket
+	pgSQLSpec := map[string]any{
+		"title": "SQL 探测 PG",
+		"type":  "sql",
+		"sql":   map[string]any{"dialect": "postgres", "schema": "public"},
+	}
+	code, body = admin.do("POST", "/api/admin/connections/test", map[string]any{
+		"spec":   pgSQLSpec,
+		"secret": "postgres://ro:pass@127.0.0.1:5432/postgres?sslmode=disable",
+	}, nil)
+	expect(t, "演示站拦截 SQL PG test", code, 200, body)
+	if !strings.Contains(string(body), `"ok":false`) || !strings.Contains(string(body), "演示站不允许访问外部地址") {
+		t.Fatalf("演示站应拦截 SQL PG test：%s", body)
+	}
+
+	code, body = admin.do("POST", "/api/me/connections/replay", map[string]any{
+		"spec":   pgSQLSpec,
+		"secret": "postgres://ro:pass@127.0.0.1:5432/postgres?sslmode=disable",
+	}, nil)
+	expect(t, "演示站拦截 SQL PG replay", code, 200, body)
+	if !strings.Contains(string(body), `"ok":false`) || !strings.Contains(string(body), "演示站不允许访问外部地址") {
+		t.Fatalf("演示站应拦截 SQL PG replay：%s", body)
+	}
+
+	mysqlSQLSpec := map[string]any{
+		"title": "SQL 探测 MySQL",
+		"type":  "sql",
+		"sql":   map[string]any{"dialect": "mysql"},
+	}
+	code, body = admin.do("POST", "/api/admin/connections/test", map[string]any{
+		"spec":   mysqlSQLSpec,
+		"secret": "ro:pass@tcp(127.0.0.1:3306)/mysql",
+	}, nil)
+	expect(t, "演示站拦截 SQL MySQL TCP test", code, 200, body)
+	if !strings.Contains(string(body), `"ok":false`) || !strings.Contains(string(body), "演示站不允许访问外部地址") {
+		t.Fatalf("演示站应拦截 SQL MySQL TCP test：%s", body)
+	}
+
+	code, body = admin.do("POST", "/api/me/connections/replay", map[string]any{
+		"spec":   mysqlSQLSpec,
+		"secret": "root@unix(/var/run/mysqld/mysqld.sock)/mysql",
+	}, nil)
+	expect(t, "拦截 SQL MySQL unix socket replay", code, 200, body)
+	if !strings.Contains(string(body), `"ok":false`) || !strings.Contains(string(body), "仅支持 TCP") {
+		t.Fatalf("应拒绝 MySQL unix socket：%s", body)
+	}
 }

@@ -5,11 +5,15 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 const (
@@ -18,13 +22,152 @@ const (
 	pgOIDTimestamp = 1114
 )
 
-func openReadOnlyConn(ctx context.Context, dsn string, timeoutSec int) (*pgx.Conn, error) {
-	if strings.TrimSpace(dsn) == "" {
+var allowedPGConnKeys = []string{
+	"host",
+	"port",
+	"user",
+	"password",
+	"dbname",
+	"database",
+	"sslmode",
+	"ssl",
+	"connect_timeout",
+	"application_name",
+	"timezone",
+	"TimeZone",
+	"client_encoding",
+	"target_session_attrs",
+	"channel_binding",
+}
+
+func isInvalidPGHost(h string) bool {
+	h = strings.TrimSpace(h)
+	if h == "" {
+		return true
+	}
+	if strings.HasPrefix(h, "/") || strings.HasPrefix(h, "@") || strings.HasPrefix(h, `\`) || filepath.IsAbs(h) {
+		return true
+	}
+	if len(h) >= 2 && ((h[0] >= 'a' && h[0] <= 'z') || (h[0] >= 'A' && h[0] <= 'Z')) && h[1] == ':' {
+		return true
+	}
+	return false
+}
+
+func hasExplicitKVHost(dsn string) bool {
+	i := 0
+	n := len(dsn)
+	for i < n {
+		for i < n && (dsn[i] == ' ' || dsn[i] == '\t' || dsn[i] == '\r' || dsn[i] == '\n') {
+			i++
+		}
+		if i >= n {
+			break
+		}
+		kStart := i
+		for i < n && dsn[i] != '=' && dsn[i] != ' ' && dsn[i] != '\t' && dsn[i] != '\r' && dsn[i] != '\n' {
+			i++
+		}
+		key := strings.ToLower(dsn[kStart:i])
+		for i < n && (dsn[i] == ' ' || dsn[i] == '\t') {
+			i++
+		}
+		if i >= n || dsn[i] != '=' {
+			return false
+		}
+		i++
+		for i < n && (dsn[i] == ' ' || dsn[i] == '\t') {
+			i++
+		}
+		var val string
+		if i < n && dsn[i] == '\'' {
+			i++
+			var sb strings.Builder
+			for i < n {
+				if dsn[i] == '\\' && i+1 < n {
+					i++
+					sb.WriteByte(dsn[i])
+					i++
+					continue
+				}
+				if dsn[i] == '\'' {
+					i++
+					break
+				}
+				sb.WriteByte(dsn[i])
+				i++
+			}
+			val = sb.String()
+		} else {
+			vStart := i
+			for i < n && dsn[i] != ' ' && dsn[i] != '\t' && dsn[i] != '\r' && dsn[i] != '\n' {
+				i++
+			}
+			val = dsn[vStart:i]
+		}
+		if key == "host" && strings.TrimSpace(val) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func parsePostgresConfig(dsn string, timeoutSec int, dialFunc func(context.Context, string, string) (net.Conn, error)) (*pgx.ConnConfig, error) {
+	trimmed := strings.TrimSpace(dsn)
+	if trimmed == "" {
 		return nil, errors.New("未配置数据库连接 DSN")
 	}
-	cCtx, cancel := context.WithTimeout(ctx, time.Duration(timeoutSec)*time.Second)
+	lower := strings.ToLower(trimmed)
+	if strings.HasPrefix(lower, "postgres://") || strings.HasPrefix(lower, "postgresql://") {
+		u, err := url.Parse(trimmed)
+		if err != nil {
+			return nil, errors.New("PostgreSQL DSN 格式不合法")
+		}
+		if strings.TrimSpace(u.Hostname()) == "" {
+			return nil, errors.New("PostgreSQL 只读连接必须指定 TCP 主机地址")
+		}
+	} else if !hasExplicitKVHost(trimmed) {
+		return nil, errors.New("PostgreSQL 只读连接必须显式指定 host 地址")
+	}
+
+	pgCfg, err := pgx.ParseConfigWithOptions(trimmed, pgx.ParseConfigOptions{
+		ParseConfigOptions: pgconn.ParseConfigOptions{
+			ConnStringAllowedKeys: allowedPGConnKeys,
+		},
+	})
+	if err != nil {
+		return nil, errors.New("PostgreSQL DSN 格式不合法或包含不支持的连接参数")
+	}
+	if isInvalidPGHost(pgCfg.Host) {
+		return nil, errors.New("PostgreSQL 只读连接仅支持 TCP 主机地址，不支持 Unix 套接字或空主机")
+	}
+	for _, fb := range pgCfg.Fallbacks {
+		if fb == nil || isInvalidPGHost(fb.Host) {
+			return nil, errors.New("PostgreSQL 只读连接仅支持 TCP 主机地址，不支持 Unix 套接字或空主机")
+		}
+	}
+	pgCfg.ConnectTimeout = time.Duration(timeoutSec) * time.Second
+	baseDialer := &net.Dialer{Timeout: time.Duration(timeoutSec) * time.Second}
+	pgCfg.DialFunc = func(dCtx context.Context, network, addr string) (net.Conn, error) {
+		if network != "tcp" && network != "tcp4" && network != "tcp6" {
+			return nil, fmt.Errorf("PostgreSQL 只读连接仅支持 TCP 网络（不允许 %q）", network)
+		}
+		if dialFunc != nil {
+			return dialFunc(dCtx, network, addr)
+		}
+		return baseDialer.DialContext(dCtx, network, addr)
+	}
+	return pgCfg, nil
+}
+
+func openReadOnlyConn(ctx context.Context, dsn string, cfg Config) (*pgx.Conn, error) {
+	pgCfg, err := parsePostgresConfig(dsn, cfg.TimeoutSec, cfg.DialFunc)
+	if err != nil {
+		return nil, err
+	}
+	cCtx, cancel := context.WithTimeout(ctx, time.Duration(cfg.TimeoutSec)*time.Second)
 	defer cancel()
-	conn, err := pgx.Connect(cCtx, dsn)
+	conn, err := pgx.ConnectConfig(cCtx, pgCfg)
 	if err != nil {
 		return nil, fmt.Errorf("连接只读数据库失败：%w", err)
 	}
@@ -32,7 +175,7 @@ func openReadOnlyConn(ctx context.Context, dsn string, timeoutSec int) (*pgx.Con
 }
 
 func introspectPostgresSchema(ctx context.Context, dsn string, cfg Config) (*SchemaInfo, error) {
-	conn, err := openReadOnlyConn(ctx, dsn, cfg.TimeoutSec)
+	conn, err := openReadOnlyConn(ctx, dsn, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -129,13 +272,13 @@ func normalizePostgresValue(v any, oid uint32) any {
 }
 
 func executePostgresReadOnlyQuery(ctx context.Context, dsn string, cfg Config, rawQuery string) (*QueryResult, error) {
-	cleanQuery, spans, err := validateAndExtractTables(rawQuery, cfg)
+	cleanQuery, tokens, spans, err := validateAndExtractTables(rawQuery, cfg)
 	if err != nil {
 		return nil, err
 	}
-	rewritten, scopeCount := rewriteQueryWithRowScope(cleanQuery, spans, DialectPostgres, cfg.RowScopeColumn)
+	rewritten, scopeCount := rewriteQuery(cleanQuery, tokens, spans, cfg)
 
-	conn, err := openReadOnlyConn(ctx, dsn, cfg.TimeoutSec)
+	conn, err := openReadOnlyConn(ctx, dsn, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -161,7 +304,7 @@ func executePostgresReadOnlyQuery(ctx context.Context, dsn string, cfg Config, r
 		}
 	}
 
-	wrapped := fmt.Sprintf("SELECT * FROM (%s) AS _ng_sub LIMIT %d", rewritten, cfg.MaxRows+1)
+	wrapped := applyMaxRowsLimit(rewritten, DialectPostgres, cfg.MaxRows+1)
 	var args []any
 	if scopeCount > 0 {
 		args = []any{cfg.RowScopeValue}
@@ -175,10 +318,11 @@ func executePostgresReadOnlyQuery(ctx context.Context, dsn string, cfg Config, r
 	defer rows.Close()
 
 	fds := rows.FieldDescriptions()
-	cols := make([]string, len(fds))
+	rawCols := make([]string, len(fds))
 	for i, fd := range fds {
-		cols[i] = string(fd.Name)
+		rawCols[i] = string(fd.Name)
 	}
+	cols := dedupeColumnNames(rawCols)
 
 	outRows := make([]map[string]any, 0)
 	truncated := false
